@@ -29,6 +29,7 @@ from kospace.views import (  # noqa: E402
     pembayaran,
     pengaturan,
     penghuni,
+    portal,
     riwayat,
     sewa,
 )
@@ -41,6 +42,7 @@ ICONS = {
     "Pembayaran": "💳",
     "Riwayat": "🕘",
     "Pengaturan": "⚙️",
+    "Portal Saya": "🏡",
 }
 
 PAGES = {
@@ -53,17 +55,23 @@ PAGES = {
     "Pengaturan": pengaturan.render,
 }
 
+PORTAL = {"Portal Saya": portal.render}
 
-def _siapkan_navigasi() -> None:
+
+def _pages_for(role: str | None) -> dict:
+    return PORTAL if role == "penghuni" else PAGES
+
+
+def _siapkan_navigasi(pages: dict) -> None:
     """Terapkan target navigasi sebelum widget radio dibuat."""
     target = st.session_state.pop("_nav_target", None)
-    if target in PAGES:
+    if target in pages:
         st.session_state["nav_radio"] = target
-    if st.session_state.get("nav_radio") not in PAGES:
-        st.session_state["nav_radio"] = "Dashboard"
+    if st.session_state.get("nav_radio") not in pages:
+        st.session_state["nav_radio"] = next(iter(pages))
 
 
-def _sidebar() -> str:
+def _sidebar(pages: dict) -> str:
     with st.sidebar:
         st.markdown(
             f"""
@@ -79,7 +87,7 @@ def _sidebar() -> str:
 
         pilihan = st.radio(
             "Navigasi",
-            list(PAGES),
+            list(pages),
             format_func=lambda p: f"{ICONS[p]}   {p}",
             label_visibility="collapsed",
             key="nav_radio",
@@ -87,23 +95,24 @@ def _sidebar() -> str:
 
         st.markdown("<hr style='margin:14px 0 12px;'>", unsafe_allow_html=True)
 
-        tersedia = db.scalar("SELECT COUNT(*) FROM kamar WHERE status = 'Tersedia'") or 0
-        ditempati = db.scalar("SELECT COUNT(*) FROM kamar WHERE status = 'Ditempati'") or 0
-        sewa_aktif = db.scalar("SELECT COUNT(*) FROM sewa WHERE status_sewa = 'Aktif'") or 0
-        st.markdown(
-            f"""
-            <div class="ks-side-card">
-              <div class="ks-side-label">Ringkasan kos</div>
-              <div class="ks-side-row"><span>🟢 Tersedia</span><b>{tersedia}</b></div>
-              <div class="ks-side-row"><span>🔵 Ditempati</span><b>{ditempati}</b></div>
-              <div class="ks-side-row"><span>📄 Sewa aktif</span><b>{sewa_aktif}</b></div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
+        if not auth.is_penghuni():
+            tersedia = db.scalar("SELECT COUNT(*) FROM kamar WHERE status = 'Tersedia'") or 0
+            ditempati = db.scalar("SELECT COUNT(*) FROM kamar WHERE status = 'Ditempati'") or 0
+            sewa_aktif = db.scalar("SELECT COUNT(*) FROM sewa WHERE status_sewa = 'Aktif'") or 0
+            st.markdown(
+                f"""
+                <div class="ks-side-card">
+                  <div class="ks-side-label">Ringkasan kos</div>
+                  <div class="ks-side-row"><span>🟢 Tersedia</span><b>{tersedia}</b></div>
+                  <div class="ks-side-row"><span>🔵 Ditempati</span><b>{ditempati}</b></div>
+                  <div class="ks-side-row"><span>📄 Sewa aktif</span><b>{sewa_aktif}</b></div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
 
         user = auth.current_user() or {}
-        peran = "Admin" if user.get("is_admin") else "Pengelola"
+        peran = auth.role_label(user.get("role"))
         inisial = ui.esc((user.get("username") or "?")[:1].upper())
         st.markdown(
             f"""
@@ -141,11 +150,13 @@ def main() -> None:
         login.render()
         return
 
-    _siapkan_navigasi()
-    pilihan = _sidebar()
+    user = auth.current_user() or {}
+    pages = _pages_for(user.get("role"))
+    _siapkan_navigasi(pages)
+    pilihan = _sidebar(pages)
 
     try:
-        PAGES[pilihan]()
+        pages[pilihan]()
     except Exception as exc:  # tampilkan kesalahan dengan ramah
         st.error(
             "Terjadi kesalahan saat menampilkan halaman ini. "

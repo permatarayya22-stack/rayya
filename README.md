@@ -1,8 +1,8 @@
 # 🏡 KOSPACE — Sistem Administrasi Pengelolaan Kos
 
-Aplikasi administrasi kos dengan **login multi-pengguna** (akun dibuat admin atau daftar mandiri dengan kode undangan). Data operasional disimpan di **SQLite**, sedangkan akun pengguna disimpan di **Supabase Postgres** dengan password ter-hash **Argon2id**. Dibangun dengan **Python** dan **Streamlit**.
+Aplikasi administrasi kos dengan **login multi-peran** (akun dibuat admin atau daftar mandiri dengan kode undangan). Data operasional disimpan di **SQLite**, sedangkan akun pengguna disimpan di **Supabase Postgres** dengan password ter-hash **Argon2id**. Dibangun dengan **Python** dan **Streamlit**.
 
-Seluruh antarmuka menggunakan **Bahasa Indonesia**. Penghuni tidak memiliki akses ke aplikasi; pencatatan dilakukan sepenuhnya oleh pemilik kos.
+Seluruh antarmuka menggunakan **Bahasa Indonesia**. Ada tiga peran: **Admin** (akses penuh + kelola akun), **Pengelola** (halaman operasional tanpa kelola akun dan tanpa tindakan pemeliharaan database), dan **Penghuni** (portal baca-saja untuk kamar, kontrak, dan tagihannya sendiri).
 
 ---
 
@@ -16,8 +16,9 @@ Seluruh antarmuka menggunakan **Bahasa Indonesia**. Penghuni tidak memiliki akse
 | 📄 **Sewa** | Daftar kontrak, pembuatan sewa dengan deteksi bentrok, detail tagihan per periode, catat pembayaran, akhiri sewa, ubah tanggal/harga, dan hapus dengan pengaman B10. |
 | 💳 **Pembayaran** | Daftar tagihan per periode dengan status otomatis, pencatatan pembayaran, riwayat transaksi, detail pembayaran, dan koreksi/hapus pembayaran. |
 | 🕘 **Riwayat** | Riwayat per penghuni, riwayat per kamar, linimasa transaksi, dan log aktivitas sistem. |
-| ⚙️ **Pengaturan** | Informasi database, muat ulang data contoh, hapus transaksi, bersihkan penghuni, reset total, ekspor CSV/ZIP, dokumentasi aturan bisnis, kelola akun pengguna (khusus admin), dan profil tim. |
+| ⚙️ **Pengaturan** | Informasi database, ekspor CSV/ZIP, dokumentasi aturan bisnis, kelola akun pengguna (khusus admin), dan profil tim. Tindakan pemeliharaan (muat ulang data contoh, hapus transaksi, bersihkan penghuni, reset total) hanya dapat dijalankan **admin**. |
 | 🔐 **Masuk & Daftar** | Tab **Masuk** dengan username/password dan tab **Daftar** dengan kode undangan (akun baru otomatis Pengelola). Sesi disimpan di `st.session_state` dan tombol keluar ada di sidebar. |
+| 🏡 **Portal Saya** | Hanya untuk akun berperan Penghuni: kamar yang dihuni, kontrak sewa, seluruh tagihan per periode beserta status, dan riwayat pembayaran milik akun tersebut (baca-saja). |
 
 Fitur pendukung:
 
@@ -103,6 +104,16 @@ Tekan `Ctrl + C` di terminal.
 5. Lima percobaan login gagal berturut-turut membuat akun terkunci selama 15 menit.
 6. Password disimpan sebagai hash Argon2id (parameter `t=3, m=64 MiB, p=4`); password asli tidak pernah disimpan.
 
+### Peran pengguna
+
+| Peran | Navigasi | Catatan |
+|---|---|---|
+| **Admin** | Dashboard, Kamar, Penghuni, Sewa, Pembayaran, Riwayat, Pengaturan | Akses penuh, termasuk tab **👥 Pengguna** dan seluruh tindakan pemeliharaan database. |
+| **Pengelola** | Dashboard, Kamar, Penghuni, Sewa, Pembayaran, Riwayat, Pengaturan | Operasional harian. Tidak melihat tab **👥 Pengguna** dan tombol pemeliharaan database dinonaktifkan. |
+| **Penghuni** | Portal Saya | Hanya melihat data miliknya. Akun penghuni wajib dihubungkan ke satu baris tabel `penghuni` saat dibuat. |
+
+Saat admin membuat akun berperan **Penghuni** di **Pengaturan → Pengguna**, admin memilih data penghuni yang akan ditautkan. Akun tanpa tautan ditolak agar portal tidak menampilkan data orang lain. Peran dapat diubah dengan membuat ulang akun (belum ada editor peran di UI).
+
 ### Pendaftaran mandiri (tab Daftar)
 
 - Isi `SIGNUP_CODE` di secrets untuk mengaktifkan tab **Daftar** pada halaman login. Tanpa `SIGNUP_CODE`, tab tetap tampil tetapi menampilkan pesan bahwa pendaftaran dinonaktifkan.
@@ -125,7 +136,7 @@ Tekan `Ctrl + C` di terminal.
 ## 💾 Database
 
 - Lokasi SQLite: `kospace.db` di folder proyek yang sama dengan `app.py`.
-- Tabel `users` berada di Supabase Postgres agar akun tetap ada saat Streamlit Cloud reboot/redeploy.
+- Tabel `users` berada di Supabase Postgres agar akun tetap ada saat Streamlit Cloud reboot/redeploy. Kolom: `id`, `username`, `password_hash`, `role` (`admin`/`pengelola`/`penghuni`), `penghuni_id` (tautan opsional ke data penghuni), `is_active`, `created_at`, `last_login_at`, serta kolom penguncian percobaan login. Skema lama dengan `is_admin` dimigrasi otomatis.
 - Format tanggal di database: **YYYY-MM-DD**.
 - Format tanggal di tampilan: **DD-MM-YYYY**.
 - Foreign key SQLite selalu diaktifkan (`PRAGMA foreign_keys = ON`).
@@ -263,16 +274,20 @@ Daftar tagihan dan riwayat pembayaran juga dapat diunduh langsung dari halaman *
 
 ```text
 KOSPACE FINAL/
-├── app.py                     # Entry point Streamlit, sidebar, navigasi
+├── app.py                     # Entry point Streamlit, sidebar, navigasi per peran
 ├── requirements.txt           # Dependensi Python
 ├── README.md
 ├── kospace.db                 # Database SQLite (dibuat otomatis)
 ├── .streamlit/
 │   └── config.toml            # Tema dan konfigurasi server
+├── scripts/
+│   └── cek_database.py        # Diagnosa koneksi DATABASE_URL (Supabase/SQLite)
 └── kospace/
     ├── __init__.py
     ├── db.py                  # Skema, koneksi, query baca, seed kamar
     ├── logic.py               # Aturan bisnis, validasi, status, laporan
+    ├── auth.py                # Sesi, validasi peran, create_user, login
+    ├── users.py               # Tabel users + migrasi skema (SQLite/Postgres)
     ├── ui.py                  # CSS, komponen tampilan, format, navigasi
     ├── components.py          # Form pembayaran yang dipakai ulang
     └── views/
@@ -282,7 +297,8 @@ KOSPACE FINAL/
         ├── sewa.py
         ├── pembayaran.py
         ├── riwayat.py
-        └── pengaturan.py
+        ├── pengaturan.py
+        └── portal.py          # Portal baca-saja untuk peran Penghuni
 ```
 
 ---
@@ -302,10 +318,10 @@ KOSPACE FINAL/
 
 ## 🔒 Batasan versi ini
 
-- Penghuni tidak memiliki akses; pendaftaran akun hanya dengan kode undangan dari admin.
+- Portal penghuni bersifat baca-saja; belum ada pembayaran mandiri dari portal.
+- Akun baru melalui pendaftaran mandiri selalu berperan **Pengelola**; akun Penghuni hanya dibuat admin dengan tautan data penghuni.
 - Belum ada pembayaran online.
 - Belum ada deposit, token listrik, kuitansi, atau pengingat WhatsApp.
-- Belum ada deployment ke internet; aplikasi dirancang untuk berjalan lokal.
 - Nominal pembayaran harus penuh sesuai harga sewa (tidak ada pembayaran sebagian).
 
 ---

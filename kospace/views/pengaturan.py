@@ -108,24 +108,42 @@ def _render_users(admin: dict) -> None:
         )
 
     with st.expander("Tambah pengguna baru"):
+        label_peran = st.selectbox(
+            "Peran", list(auth.ROLES.values()), index=1, key="user_add_role"
+        )
+        peran_baru = next(k for k, v in auth.ROLES.items() if v == label_peran)
+        penghuni_terpilih = None
+        if peran_baru == "penghuni":
+            daftar_penghuni = db.list_penghuni()
+            if not daftar_penghuni:
+                st.info("Belum ada data penghuni. Tambahkan lewat menu Penghuni terlebih dahulu.")
+            else:
+                label_penghuni = {
+                    f"{p['nama']} · {p.get('kamar_aktif') or 'tanpa kamar'} · {p['id_penghuni']}": p[
+                        "id_penghuni"
+                    ]
+                    for p in daftar_penghuni
+                }
+                pilihan_penghuni = st.selectbox(
+                    "Data penghuni", list(label_penghuni), key="user_add_penghuni"
+                )
+                penghuni_terpilih = label_penghuni[pilihan_penghuni]
         with st.form("form_user_add", clear_on_submit=True):
-            kiri, tengah, kanan = st.columns([1.2, 1.2, 0.8])
+            kiri, tengah = st.columns(2)
             with kiri:
                 username = st.text_input("Username")
             with tengah:
                 password = st.text_input("Password awal", type="password")
-            with kanan:
-                is_admin = st.checkbox("Admin")
             simpan = st.form_submit_button("Buat akun", type="primary")
         if simpan:
             try:
-                auth.create_user(username, password, is_admin)
+                auth.create_user(username, password, peran_baru, penghuni_terpilih)
             except auth.AuthError as exc:
                 st.error(str(exc))
             except Exception:
                 st.error("Gagal membuat akun. Periksa koneksi database.")
             else:
-                ui.flash("success", "Akun pengguna berhasil dibuat.")
+                ui.flash("success", f"Akun {label_peran} berhasil dibuat.")
                 st.rerun()
 
     try:
@@ -134,11 +152,17 @@ def _render_users(admin: dict) -> None:
         st.error("Tidak bisa memuat daftar pengguna. Periksa koneksi database.")
         return
 
+    nama_penghuni = {p["id_penghuni"]: p["nama"] for p in db.list_penghuni()}
     st.dataframe(
         [
             {
                 "Username": row["username"],
-                "Peran": "Admin" if row["is_admin"] else "Pengelola",
+                "Peran": auth.role_label(row.get("role")),
+                "Data penghuni": (
+                    nama_penghuni.get(row.get("penghuni_id"), row.get("penghuni_id") or "—")
+                    if row.get("penghuni_id")
+                    else "—"
+                ),
                 "Status": "Aktif" if row["is_active"] else "Nonaktif",
                 "Dibuat": _fmt_auth_time(row["created_at"]),
                 "Login terakhir": _fmt_auth_time(row["last_login_at"]),
@@ -226,7 +250,7 @@ def render() -> None:
 
     st.write("")
     labels = ["🗄️ Database", "⬇️ Ekspor data", "📖 Aturan bisnis"]
-    if user.get("is_admin"):
+    if auth.is_admin():
         labels.append("👥 Pengguna")
     labels.append("ℹ️ Tentang")
     tabs = dict(zip(labels, ui.tabbed("Pengaturan", labels)))
@@ -236,6 +260,9 @@ def render() -> None:
     # ------------------------------------------------------------------
     with tabs["🗄️ Database"]:
         ui.section("Pemeliharaan database", "Semua tindakan di bawah bersifat permanen")
+        boleh_pemeliharaan = auth.is_admin()
+        if not boleh_pemeliharaan:
+            st.caption("Tindakan pemeliharaan database hanya dapat dijalankan oleh admin.")
         kiri, kanan = st.columns(2)
 
         with kiri:
@@ -247,7 +274,10 @@ def render() -> None:
                 )
                 cek_demo = st.checkbox("Saya memahami data transaksi akan diganti.", key="cek_demo")
                 if st.button(
-                    "Muat data contoh", type="primary", disabled=not cek_demo, key="btn_demo"
+                    "Muat data contoh",
+                    type="primary",
+                    disabled=not (cek_demo and boleh_pemeliharaan),
+                    key="btn_demo",
                 ):
                     logic.seed_demo()
                     ui.flash("success", "Data contoh berhasil dimuat ulang.")
@@ -261,7 +291,9 @@ def render() -> None:
                 )
                 cek_trans = st.checkbox("Saya memahami seluruh sewa dan pembayaran akan dihapus.", key="cek_trans")
                 if st.button(
-                    "Hapus transaksi", disabled=not cek_trans, key="btn_trans"
+                    "Hapus transaksi",
+                    disabled=not (cek_trans and boleh_pemeliharaan),
+                    key="btn_trans",
                 ):
                     logic.reset_transactions()
                     ui.flash("success", "Seluruh sewa dan pembayaran telah dihapus.")
@@ -276,7 +308,9 @@ def render() -> None:
                 )
                 cek_orang = st.checkbox("Saya memahami tindakan ini.", key="cek_orang")
                 if st.button(
-                    "Bersihkan penghuni", disabled=not cek_orang, key="btn_orang"
+                    "Bersihkan penghuni",
+                    disabled=not (cek_orang and boleh_pemeliharaan),
+                    key="btn_orang",
                 ):
                     logic.clear_tenants()
                     ui.flash("success", "Penghuni tanpa riwayat sewa telah dibersihkan.")
@@ -292,7 +326,7 @@ def render() -> None:
                 if st.button(
                     "Reset total sekarang",
                     type="primary",
-                    disabled=teks.strip().upper() != "RESET",
+                    disabled=teks.strip().upper() != "RESET" or not boleh_pemeliharaan,
                     key="btn_reset",
                 ):
                     logic.reset_all()
@@ -530,6 +564,8 @@ def render() -> None:
                   <li>Riwayat dan detail transaksi</li>
                   <li>Pencegahan jadwal sewa bertabrakan</li>
                   <li>Masuk dan daftar akun dengan kode undangan</li>
+                  <li>Tiga peran: Admin, Pengelola, dan Penghuni</li>
+                  <li>Portal penghuni untuk kamar, sewa, dan tagihan miliknya</li>
                 </ul>
                 """,
             )
@@ -544,10 +580,10 @@ def render() -> None:
                   <li>Belum ada pembayaran online</li>
                   <li>Belum ada deposit dan token listrik</li>
                   <li>Belum ada kuitansi dan pengingat WhatsApp</li>
-                  <li>Belum ada deployment ke internet</li>
+                  <li>Belum ada pembayaran mandiri dari portal penghuni</li>
                 </ul>
                 <div style="font-size:11px;color:#94a3b8;margin-top:10px;">
-                  Aplikasi dijalankan lokal lewat terminal VS Code.
+                  Aplikasi dapat dijalankan lokal atau di Streamlit Community Cloud.
                 </div>
                 """,
             )

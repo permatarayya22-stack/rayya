@@ -24,8 +24,9 @@ CREATE TABLE IF NOT EXISTS users (
     id              BIGSERIAL PRIMARY KEY,
     username        TEXT NOT NULL,
     password_hash   TEXT NOT NULL,
+    role            TEXT        NOT NULL DEFAULT 'pengelola',
+    penghuni_id     TEXT,
     is_active       BOOLEAN     NOT NULL DEFAULT TRUE,
-    is_admin        BOOLEAN     NOT NULL DEFAULT FALSE,
     failed_attempts INTEGER     NOT NULL DEFAULT 0,
     locked_until    TIMESTAMPTZ,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -39,8 +40,9 @@ CREATE TABLE IF NOT EXISTS users (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     username        TEXT NOT NULL,
     password_hash   TEXT NOT NULL,
+    role            TEXT NOT NULL DEFAULT 'pengelola',
+    penghuni_id     TEXT,
     is_active       INTEGER NOT NULL DEFAULT 1,
-    is_admin        INTEGER NOT NULL DEFAULT 0,
     failed_attempts INTEGER NOT NULL DEFAULT 0,
     locked_until    TEXT,
     created_at      TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -118,6 +120,33 @@ def ensure_schema() -> None:
     with connection() as conn:
         conn.execute(SQLITE_SCHEMA if is_sqlite() else PG_SCHEMA)
         conn.execute(USERNAME_INDEX)
+        _migrate_schema(conn)
+
+
+def _columns(conn) -> set[str]:
+    if is_sqlite():
+        return {row["name"] for row in conn.execute("PRAGMA table_info(users)").fetchall()}
+    rows = conn.execute(
+        "SELECT column_name FROM information_schema.columns WHERE table_name = 'users'"
+    ).fetchall()
+    return {row["column_name"] for row in rows}
+
+
+def _migrate_schema(conn) -> None:
+    """Skema lama memakai is_admin; pindahkan ke role + penghuni_id."""
+    cols = _columns(conn)
+    if "role" not in cols:
+        conn.execute(
+            "ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'pengelola'"
+        )
+        if "is_admin" in cols:
+            conn.execute(
+                "UPDATE users SET role = CASE WHEN is_admin THEN 'admin' ELSE 'pengelola' END"
+            )
+    if "penghuni_id" not in cols:
+        conn.execute("ALTER TABLE users ADD COLUMN penghuni_id TEXT")
+    if "is_admin" in cols:
+        conn.execute("ALTER TABLE users DROP COLUMN is_admin")
 
 
 def count_users() -> int:
@@ -140,22 +169,24 @@ def list_users() -> list[dict]:
         return _all(
             conn,
             """
-            SELECT id, username, is_active, is_admin, created_at, last_login_at
+            SELECT id, username, role, penghuni_id, is_active, created_at, last_login_at
               FROM users
              ORDER BY username
             """,
         )
 
 
-def insert_user(username: str, password_hash: str, is_admin: bool) -> dict:
+def insert_user(
+    username: str, password_hash: str, role: str, penghuni_id: str | None = None
+) -> dict:
     with connection() as conn:
         if is_sqlite():
             conn.execute(
                 _sql(
-                    "INSERT INTO users (username, password_hash, is_admin) "
-                    "VALUES (%s, %s, %s)"
+                    "INSERT INTO users (username, password_hash, role, penghuni_id) "
+                    "VALUES (%s, %s, %s, %s)"
                 ),
-                (username, password_hash, int(bool(is_admin))),
+                (username, password_hash, role, penghuni_id),
             )
             return _one(
                 conn,
@@ -164,11 +195,11 @@ def insert_user(username: str, password_hash: str, is_admin: bool) -> dict:
             )
         return conn.execute(
             """
-            INSERT INTO users (username, password_hash, is_admin)
-            VALUES (%s, %s, %s)
+            INSERT INTO users (username, password_hash, role, penghuni_id)
+            VALUES (%s, %s, %s, %s)
             RETURNING id, username
             """,
-            (username, password_hash, is_admin),
+            (username, password_hash, role, penghuni_id),
         ).fetchone()
 
 

@@ -140,7 +140,7 @@ def render() -> None:
               <img src="data:image/png;base64,{_logo_b64()}" alt="KOSPACE" />
             </div>
             <div class="ks-login-title">Masuk ke KOSPACE</div>
-            <div class="ks-login-sub">Administrasi Kos · akses khusus pengelola</div>
+            <div class="ks-login-sub">Administrasi Kos · akses pengelola dan penghuni</div>
             """,
             unsafe_allow_html=True,
         )

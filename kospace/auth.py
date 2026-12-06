@@ -19,6 +19,12 @@ MENIT_KUNCI = 15
 MIN_PASSWORD = 12
 MAKS_PASSWORD = 128
 
+ROLES = {
+    "admin": "Admin",
+    "pengelola": "Pengelola",
+    "penghuni": "Penghuni",
+}
+
 _SESSION_KEY = "auth_user"
 _USERNAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{2,49}$")
 
@@ -72,6 +78,17 @@ def validate_password(value) -> str:
     if len(password) > MAKS_PASSWORD:
         raise AuthError(f"Password maksimal {MAKS_PASSWORD} karakter.")
     return password
+
+
+def role_label(value) -> str:
+    return ROLES.get(str(value or ""), "Pengelola")
+
+
+def validate_role(value) -> str:
+    role = str(value or "").strip().lower()
+    if role not in ROLES:
+        raise AuthError("Peran pengguna tidak dikenal.")
+    return role
 
 
 # ---------------------------------------------------------------------------
@@ -153,7 +170,8 @@ def start_session(user: dict) -> None:
     st.session_state[_SESSION_KEY] = {
         "id": user["id"],
         "username": user["username"],
-        "is_admin": bool(user["is_admin"]),
+        "role": user.get("role") or "pengelola",
+        "penghuni_id": user.get("penghuni_id"),
     }
 
 
@@ -161,14 +179,32 @@ def logout() -> None:
     st.session_state.pop(_SESSION_KEY, None)
 
 
+def is_admin() -> bool:
+    user = current_user()
+    return bool(user and user.get("role") == "admin")
+
+
+def is_penghuni() -> bool:
+    user = current_user()
+    return bool(user and user.get("role") == "penghuni")
+
+
 # ---------------------------------------------------------------------------
 # Kelola pengguna (khusus admin)
 # ---------------------------------------------------------------------------
-def create_user(username, password, is_admin: bool) -> str:
+def create_user(
+    username, password, role: str = "pengelola", penghuni_id=None
+) -> str:
     nama = validate_username(username)
     sandi = validate_password(password)
+    peran = validate_role(role)
+    tautan = None
+    if peran == "penghuni":
+        tautan = str(penghuni_id or "").strip()
+        if not tautan:
+            raise AuthError("Akun penghuni harus dihubungkan ke data penghuni.")
     try:
-        users.insert_user(nama, hash_password(sandi), bool(is_admin))
+        users.insert_user(nama, hash_password(sandi), peran, tautan)
     except UniqueViolation:
         raise AuthError(f"Username {nama} sudah dipakai.") from None
     return nama
@@ -201,7 +237,7 @@ def register(username, password, confirm, code) -> dict:
         raise AuthError("Kode undangan salah.")
     if str(password or "") != str(confirm or ""):
         raise AuthError("Konfirmasi password tidak sama.")
-    nama = create_user(username, password, is_admin=False)
+    nama = create_user(username, password, "pengelola")
     row = users.find_by_username(nama)
     if row is None:
         raise AuthError("Akun berhasil dibuat. Silakan masuk.")
@@ -285,7 +321,7 @@ def _seed_admin() -> None:
     except AuthError:
         return
     try:
-        users.insert_user(nama, hash_password(sandi), True)
+        users.insert_user(nama, hash_password(sandi), "admin")
     except UniqueViolation:
         pass
 
