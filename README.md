@@ -114,6 +114,22 @@ Tekan `Ctrl + C` di terminal.
 
 Saat admin membuat akun berperan **Penghuni** di **Pengaturan → Pengguna**, admin memilih data penghuni yang akan ditautkan. Akun tanpa tautan ditolak agar portal tidak menampilkan data orang lain. Peran dapat diubah dengan membuat ulang akun (belum ada editor peran di UI).
 
+#### Contoh pengisian akun
+
+Admin membuka **⚙️ Pengaturan → 👥 Pengguna → Tambah pengguna baru**, lalu mengisi:
+
+| Peran | Data penghuni | Username | Password awal | Hasil login |
+|---|---|---|---|---|
+| `Pengelola` | — (tidak muncul) | `pengelola.kos` | `KelolaKos2026!` | Menu operasional penuh, tanpa tab Pengguna |
+| `Penghuni` | `Salsabila Putri · A01 · P001` | `penghuni.salsa` | `SalsaKos2026!` | Hanya **🏡 Portal Saya** milik Salsabila |
+| `Penghuni` | `Nadia Rahma · A02 · P002` | `penghuni.nadia` | `NadiaKos2026!` | Hanya **🏡 Portal Saya** milik Nadia |
+
+Aturan pengisian: **username** huruf kecil/angka/titik/garis bawah, 3–50 karakter; **password** minimal 12 karakter. Label pada pilihan *Data penghuni* mengikuti format `Nama · Kamar · ID` — pastikan nama dan kamarnya cocok dengan orang yang akan diberi akun. Nilai di atas hanya contoh; ganti password sebelum dipakai sungguhan.
+
+> Contoh label di atas mengacu pada **data contoh bawaan**. Jika database sudah direset atau data penghuni dihapus, pilihan *Data penghuni* akan kosong dan menampilkan arahan untuk menambah penghuni dulu lewat menu **👤 Penghuni** (atau memuat ulang data contoh di **Pengaturan → Database**).
+
+Setelah akun dibuat, penghuni login sendiri di tab **🔑 Masuk** dengan username dan password tersebut — tidak perlu didampingi admin lagi.
+
 ### Pendaftaran mandiri (tab Daftar)
 
 - Isi `SIGNUP_CODE` di secrets untuk mengaktifkan tab **Daftar** pada halaman login. Tanpa `SIGNUP_CODE`, tab tetap tampil tetapi menampilkan pesan bahwa pendaftaran dinonaktifkan.
