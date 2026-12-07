@@ -230,6 +230,17 @@ def set_active(user_id: int, active: bool) -> None:
         )
 
 
+def set_access(user_id: int, role: str, penghuni_id: str | None = None) -> None:
+    with connection() as conn:
+        conn.execute(
+            _sql(
+                "UPDATE users SET role = %s, penghuni_id = %s, "
+                "updated_at = CURRENT_TIMESTAMP WHERE id = %s"
+            ),
+            (role, penghuni_id, user_id),
+        )
+
+
 def record_login_success(user_id: int) -> None:
     with connection() as conn:
         conn.execute(

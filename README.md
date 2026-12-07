@@ -177,6 +177,15 @@ Setelah akun dibuat, penghuni login sendiri di tab **🔑 Masuk** dengan usernam
 - Kartu itu hanya muncul jika password di secrets masih cocok dengan hash di database. Bila password diganti lewat **Pengaturan > Pengguna**, kartu disembunyikan agar tidak menampilkan kredensial yang salah.
 - Kartu demo tidak pernah muncul saat memakai Supabase, sehingga aman untuk produksi.
 - Tab **Daftar** ikut menampilkan kartu **Kode undangan demo** berisi nilai `SIGNUP_CODE`, juga hanya pada mode SQLite.
+- Saat data contoh dimuat (run pertama atau tombol **Muat ulang data contoh**), aplikasi otomatis membuat/menyegarkan akun demo berikut:
+
+  | Username | Password | Peran | Data penghuni |
+  |---|---|---|---|
+  | `aysalova` | `KelolaKos2026!` | Pengelola | — |
+  | `penghuni.intan` | `IntanKos2026!` | Penghuni | Intan Permata |
+  | `penghuni.salsa` | `SalsaKos2026!` | Penghuni | Salsabila Putri |
+
+  Akun demo diaktifkan kembali dan password-nya dikembalikan ke nilai di atas setiap data contoh dimuat ulang. Akun demo hanya dibuat pada mode SQLite; saat memakai Supabase tidak ada akun otomatis.
 
 > File `.streamlit/secrets.toml` sudah masuk `.gitignore`. Jangan commit kredensial asli.
 
@@ -295,6 +304,7 @@ Pada run pertama, aplikasi otomatis mengisi:
 - 6 penghuni contoh.
 - 6 kontrak sewa dengan tanggal relatif terhadap hari ini.
 - 16 pembayaran, termasuk satu periode yang sengaja terlambat untuk menguji status `Terlambat`.
+- Pada mode SQLite, tiga akun demo (`aysalova`, `penghuni.intan`, `penghuni.salsa`) dibuat/disegarkan otomatis.
 
 Data contoh dapat dimuat ulang atau dihapus melalui **Pengaturan → Database**.
 

@@ -300,6 +300,51 @@ def set_user_active(user_id: int, active: bool) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Akun demo otomatis (khusus mode SQLite lokal)
+# ---------------------------------------------------------------------------
+DEMO_USERS = (
+    ("aysalova", "KelolaKos2026!", "pengelola", None),
+    ("penghuni.intan", "IntanKos2026!", "penghuni", "Intan Permata"),
+    ("penghuni.salsa", "SalsaKos2026!", "penghuni", "Salsabila Putri"),
+)
+
+
+def seed_demo_users() -> list[str]:
+    """Buat/segarkan akun demo setelah data contoh dimuat.
+
+    Hanya berjalan pada mode SQLite lokal. Password akun demo dikembalikan ke
+    nilai terdokumentasi setiap kali data contoh di-seed ulang.
+    """
+    if not is_local_preview():
+        return []
+    from . import db
+
+    siap: list[str] = []
+    for username, password, role, nama_penghuni in DEMO_USERS:
+        tautan = None
+        if nama_penghuni:
+            with db.connection() as conn:
+                row = conn.execute(
+                    "SELECT id_penghuni FROM penghuni WHERE nama = ?",
+                    (nama_penghuni,),
+                ).fetchone()
+            if row is None:
+                continue
+            tautan = row["id_penghuni"]
+        ada = users.find_by_username(username)
+        if ada is None:
+            create_user(username, password, role, tautan)
+        else:
+            users.set_password_hash(ada["id"], hash_password(password))
+            users.set_active(ada["id"], True)
+            users.set_access(ada["id"], role, tautan)
+        siap.append(username)
+    if siap:
+        _catat_log("Data contoh", "Akun demo disiapkan: " + ", ".join(siap))
+    return siap
+
+
+# ---------------------------------------------------------------------------
 # Inisialisasi & konfigurasi
 # ---------------------------------------------------------------------------
 def config_error() -> str | None:

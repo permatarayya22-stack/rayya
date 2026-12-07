@@ -1036,6 +1036,13 @@ def seed_demo() -> None:
         db.log(conn, "Sistem", "Data contoh", "Data contoh KOSPACE dimuat ulang")
     refresh_statuses()
     db.set_meta("demo_data", "1")
+    try:
+        from . import auth
+
+        auth.seed_demo_users()
+    except Exception:
+        # Akun demo bersifat pelengkap; kegagalan seed tidak boleh membatalkan data.
+        pass
 
 
 def reset_transactions() -> None:

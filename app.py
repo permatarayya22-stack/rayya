@@ -162,9 +162,9 @@ def _sidebar(pages: dict) -> str:
 
 
 def main() -> None:
+    auth.bootstrap()
     logic.bootstrap()
     ui.inject_css()
-    auth.bootstrap()
 
     if not auth.is_logged_in():
         db.set_actor(None)
