@@ -310,13 +310,13 @@ DEMO_USERS = (
 
 
 def seed_demo_users() -> list[str]:
-    """Buat/segarkan akun demo setelah data contoh dimuat.
+    """Buat/segarkan akun demo terdokumentasi.
 
-    Hanya berjalan pada mode SQLite lokal. Password akun demo dikembalikan ke
-    nilai terdokumentasi setiap kali data contoh di-seed ulang.
+    Dipanggil otomatis saat data contoh dimuat pada mode SQLite lokal, dan
+    lewat tombol admin pada mode Supabase agar akun dengan password default
+    tidak dibuat diam-diam di server.
     """
-    if not is_local_preview():
-        return []
+    _wajib_admin("Membuat akun demo")
     from . import db
 
     siap: list[str] = []

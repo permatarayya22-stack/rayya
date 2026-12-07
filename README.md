@@ -185,7 +185,7 @@ Setelah akun dibuat, penghuni login sendiri di tab **🔑 Masuk** dengan usernam
   | `penghuni.intan` | `IntanKos2026!` | Penghuni | Intan Permata |
   | `penghuni.salsa` | `SalsaKos2026!` | Penghuni | Salsabila Putri |
 
-  Akun demo diaktifkan kembali dan password-nya dikembalikan ke nilai di atas setiap data contoh dimuat ulang. Akun demo hanya dibuat pada mode SQLite; saat memakai Supabase tidak ada akun otomatis.
+  Akun demo diaktifkan kembali dan password-nya dikembalikan ke nilai di atas setiap data contoh dimuat ulang. Pada mode SQLite akun dibuat otomatis. Pada mode Supabase (aplikasi online), buka **Pengaturan → Pengguna → Akun demo → Buat / segarkan akun demo** satu kali; tombol ini juga memakai password yang sama.
 
 > File `.streamlit/secrets.toml` sudah masuk `.gitignore`. Jangan commit kredensial asli.
 

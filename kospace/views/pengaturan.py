@@ -175,6 +175,42 @@ def _render_users(admin: dict) -> None:
         width="stretch",
     )
 
+    with st.expander("Akun demo"):
+        st.caption(
+            "Buat atau segarkan tiga akun demo di database akun yang sedang dipakai "
+            "(SQLite lokal maupun Supabase). Password akun demo akan direset ke nilai "
+            "di bawah dan akun diaktifkan kembali."
+        )
+        st.dataframe(
+            [
+                {
+                    "Username": username,
+                    "Peran": auth.role_label(role),
+                    "Password": password,
+                    "Data penghuni": nama_penghuni or "—",
+                }
+                for username, password, role, nama_penghuni in auth.DEMO_USERS
+            ],
+            hide_index=True,
+            width="stretch",
+        )
+        if st.button("Buat / segarkan akun demo", key="btn_seed_demo"):
+            try:
+                siap = auth.seed_demo_users()
+            except auth.AuthError as exc:
+                st.error(str(exc))
+            except Exception:
+                st.error("Gagal membuat akun demo. Periksa koneksi database.")
+            else:
+                if not siap:
+                    st.warning(
+                        "Belum ada data penghuni contoh, jadi akun demo tidak dibuat. "
+                        "Muat data contoh lewat tab Database terlebih dahulu."
+                    )
+                else:
+                    ui.flash("success", "Akun demo siap: " + ", ".join(siap))
+                    st.rerun()
+
     kiri, kanan = st.columns(2)
 
     with kiri:
