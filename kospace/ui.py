@@ -47,6 +47,43 @@ def esc(value) -> str:
     return html.escape("" if value is None else str(value))
 
 
+_KATA_ANGKA = (
+    "", "satu", "dua", "tiga", "empat", "lima", "enam", "tujuh", "delapan",
+    "sembilan", "sepuluh", "sebelas",
+)
+
+
+def terbilang(nilai) -> str:
+    """Ubah nominal menjadi kalimat rupiah untuk kuitansi."""
+    nilai = int(nilai)
+    if nilai <= 0:
+        return "Nol rupiah"
+
+    def ucap(n: int) -> str:
+        if n < 12:
+            return _KATA_ANGKA[n]
+        if n < 20:
+            return ucap(n - 10) + " belas"
+        if n < 100:
+            return ucap(n // 10) + " puluh" + (" " + ucap(n % 10) if n % 10 else "")
+        if n < 200:
+            return "seratus" + (" " + ucap(n % 100) if n % 100 else "")
+        if n < 1000:
+            return ucap(n // 100) + " ratus" + (" " + ucap(n % 100) if n % 100 else "")
+        if n < 2000:
+            return "seribu" + (" " + ucap(n % 1000) if n % 1000 else "")
+        if n < 10**6:
+            return ucap(n // 1000) + " ribu" + (" " + ucap(n % 1000) if n % 1000 else "")
+        if n < 10**9:
+            return ucap(n // 10**6) + " juta" + (" " + ucap(n % 10**6) if n % 10**6 else "")
+        if n < 10**12:
+            return ucap(n // 10**9) + " miliar" + (" " + ucap(n % 10**9) if n % 10**9 else "")
+        return ucap(n // 10**12) + " triliun" + (" " + ucap(n % 10**12) if n % 10**12 else "")
+
+    teks = ucap(nilai).strip()
+    return teks[0].upper() + teks[1:] + " rupiah"
+
+
 def today_label() -> str:
     return logic.today_label()
 
@@ -408,6 +445,137 @@ def status_badge(status: str) -> str:
         "Selesai": "✓",
     }
     return badge(f"{icons.get(status, '•')} {status}", mapping.get(status, "slate"))
+
+
+def kuitansi_html(bayar: dict, dicetak_oleh: str | None = None) -> str:
+    """Kuitansi pembayaran siap cetak (A5) sebagai dokumen HTML mandiri."""
+    periode = (
+        f"{logic.month_label(int(bayar['periode_bulan']))} {bayar['periode_tahun']}"
+    )
+    dicetak = datetime.now().strftime("%d-%m-%Y %H:%M")
+    return f"""<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kuitansi {esc(bayar['id_pembayaran'])} · KOSPACE</title>
+<style>
+  * {{ box-sizing: border-box; }}
+  html, body {{ margin:0; padding:0; background:#eef4f3; color:#0f172a; }}
+  body {{ font-family: Georgia, "Times New Roman", serif; }}
+  .toolbar {{
+    position:sticky; top:0; z-index:2; background:#0e7490; color:#fff;
+    display:flex; gap:12px; align-items:center; padding:8px 14px;
+    font-family:"Segoe UI", system-ui, sans-serif; font-size:12px;
+  }}
+  .toolbar button {{
+    font:700 12px "Segoe UI", system-ui, sans-serif; color:#0e7490; background:#fff;
+    border:0; border-radius:8px; padding:7px 14px; cursor:pointer;
+  }}
+  .toolbar span {{ opacity:.9; }}
+  .sheet {{
+    width:148mm; min-height:170mm; margin:14px auto; background:#fff;
+    padding:11mm 12mm 9mm; box-shadow:0 12px 30px rgba(15,23,42,.12);
+    display:flex; flex-direction:column;
+  }}
+  .head {{ display:flex; justify-content:space-between; align-items:flex-start;
+          border-bottom:3px solid #0e7490; padding-bottom:9px; }}
+  .logo {{ font:800 25px/1.1 "Segoe UI", system-ui, sans-serif; color:#0e7490; letter-spacing:-.6px; }}
+  .logo small {{ display:block; font-size:9px; font-weight:700; letter-spacing:2.2px;
+                 color:#64748b; margin-top:4px; text-transform:uppercase; }}
+  .judul {{ text-align:right; }}
+  .judul h1 {{ margin:0; font:800 17px "Segoe UI", system-ui, sans-serif;
+               letter-spacing:2.5px; color:#0f172a; }}
+  .judul p {{ margin:3px 0 0; font:600 10px "Segoe UI", system-ui, sans-serif; color:#64748b; }}
+  .meta {{ display:flex; justify-content:space-between; margin:9px 0 12px;
+           font:600 10px "Segoe UI", system-ui, sans-serif; color:#64748b; }}
+  .meta b {{ color:#0f172a; }}
+  table {{ width:100%; border-collapse:collapse;
+           font:12.5px "Segoe UI", system-ui, sans-serif; }}
+  td {{ padding:8px 0; border-bottom:1px dashed #dbe4e7; vertical-align:top; }}
+  td.label {{ width:36%; color:#64748b; }}
+  td.value {{ font-weight:600; }}
+  .jumlah {{ margin-top:15px; border:1.6px solid #0e7490; border-radius:9px;
+             background:#f0fdfa; padding:11px 14px;
+             display:flex; justify-content:space-between; align-items:center; }}
+  .jumlah .lbl {{ font:800 10px "Segoe UI", system-ui, sans-serif;
+                  letter-spacing:1.4px; text-transform:uppercase; color:#0e7490; }}
+  .jumlah .nilai {{ font:800 23px "Segoe UI", system-ui, sans-serif; color:#0e7490; }}
+  .terbilang {{ margin-top:6px; font:italic 11px "Segoe UI", system-ui, sans-serif; color:#475569; }}
+  .stempel {{ display:inline-block; margin-top:11px; padding:3px 15px; border-radius:6px;
+              border:2.5px solid rgba(14,116,144,.55); color:rgba(14,116,144,.72);
+              font:800 15px "Segoe UI", system-ui, sans-serif; letter-spacing:4px;
+              transform:rotate(-7deg); }}
+  .tanda {{ display:flex; justify-content:space-between; gap:24px; margin-top:auto;
+            padding-top:26px; font:11px "Segoe UI", system-ui, sans-serif; color:#334155; }}
+  .kolom {{ width:46%; text-align:center; }}
+  .garis {{ margin-top:46px; border-top:1px solid #94a3b8; padding-top:4px; color:#64748b; }}
+  .foot {{ margin-top:14px; padding-top:7px; border-top:1px solid #e2e8f0;
+           display:flex; justify-content:space-between; gap:10px;
+           font:9px "Segoe UI", system-ui, sans-serif; color:#94a3b8; }}
+  @page {{ size: A5; margin: 10mm; }}
+  @media print {{
+    html, body {{ background:#fff; }}
+    .toolbar {{ display:none; }}
+    .sheet {{ width:auto; min-height:auto; margin:0; padding:0; box-shadow:none; }}
+  }}
+</style>
+</head>
+<body>
+  <div class="toolbar">
+    <button onclick="window.print()">Cetak / Simpan PDF</button>
+    <span>Pilih "Save as PDF" di dialog cetak. Jika tombol tidak merespons, unduh lalu buka file HTML ini di browser.</span>
+  </div>
+  <div class="sheet">
+    <div class="head">
+      <div class="logo">KOSPACE<small>Sistem Administrasi Pengelolaan Kos</small></div>
+      <div class="judul">
+        <h1>KUITANSI</h1>
+        <p>Pembayaran Sewa Kamar</p>
+      </div>
+    </div>
+    <div class="meta">
+      <span>No. Kuitansi <b>{esc(bayar['id_pembayaran'])}</b></span>
+      <span>Dicetak {esc(dicetak)} · oleh {esc(dicetak_oleh or 'sistem')}</span>
+    </div>
+    <table>
+      <tr><td class="label">Telah diterima dari</td><td class="value">{esc(bayar['nama'])}</td></tr>
+      <tr><td class="label">Kamar</td><td class="value">{esc(bayar['nomor_kamar'])} · Tipe {esc(bayar['tipe'])}</td></tr>
+      <tr><td class="label">Untuk pembayaran</td><td class="value">Sewa kamar periode {esc(periode)}</td></tr>
+      <tr><td class="label">ID Sewa</td><td class="value">{esc(bayar['id_sewa'])}</td></tr>
+      <tr><td class="label">Tanggal bayar</td><td class="value">{esc(fmt_date(bayar['tanggal_bayar']))}</td></tr>
+    </table>
+    <div class="jumlah">
+      <span class="lbl">Jumlah dibayar</span>
+      <span class="nilai">{esc(rupiah(bayar['nominal']))}</span>
+    </div>
+    <div class="terbilang">Terbilang: {esc(terbilang(bayar['nominal']))}</div>
+    <div><span class="stempel">LUNAS</span></div>
+    <div class="tanda">
+      <div class="kolom"><div>Penerima,</div><div class="garis">(................................)</div></div>
+      <div class="kolom"><div>Pengelola KOSPACE,</div><div class="garis">(................................)</div></div>
+    </div>
+    <div class="foot">
+      <span>Kuitansi dihasilkan otomatis oleh KOSPACE.</span>
+      <span>{esc(bayar['id_pembayaran'])} · {esc(bayar['id_sewa'])}</span>
+    </div>
+  </div>
+</body>
+</html>"""
+
+
+def kuitansi(bayar: dict, dicetak_oleh: str | None = None, key: str | None = None) -> None:
+    """Tampilkan pratinjau kuitansi dan tombol unduh HTML."""
+    dokumen = kuitansi_html(bayar, dicetak_oleh)
+    st.iframe(dokumen, height=740)
+    st.download_button(
+        "⬇️ Unduh kuitansi (HTML)",
+        data=dokumen.encode("utf-8"),
+        file_name=f"kuitansi-{bayar['id_pembayaran']}.html",
+        mime="text/html",
+        width="stretch",
+        key=f"kuitansi_unduh_{key or bayar['id_pembayaran']}",
+    )
 
 
 def kv_grid(pairs: list[tuple[str, str]], cols: int = 2) -> None:

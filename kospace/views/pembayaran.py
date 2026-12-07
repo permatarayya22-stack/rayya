@@ -346,6 +346,12 @@ def render() -> None:
                     "periode tersebut dapat dibayar ulang."
                 )
             else:
+                with st.expander("🖨️ Kuitansi pembayaran"):
+                    st.caption(
+                        "Kuitansi siap cetak ukuran A5. Gunakan tombol **Cetak / Simpan PDF** pada "
+                        "pratinjau, atau unduh HTML lalu buka di browser dan tekan **Ctrl+P**."
+                    )
+                    ui.kuitansi(p, dicetak_oleh=db.current_actor())
                 with st.expander("⚪ Batalkan pembayaran (koreksi salah catat)"):
                     st.caption(
                         "Pembatalan tidak menghapus baris transaksi. Status berubah menjadi "

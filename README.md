@@ -14,7 +14,7 @@ Seluruh antarmuka menggunakan **Bahasa Indonesia**. Ada tiga peran: **Admin** (a
 | 🚪 **Kamar** | Daftar dan filter 25 kamar, rekap per tipe, tambah kamar, detail kamar, ubah, dan hapus dengan pengaman B10. |
 | 👤 **Penghuni** | Daftar dan pencarian penghuni, tambah, detail profil, riwayat sewa/pembayaran, ubah, dan hapus dengan pengaman B10. |
 | 📄 **Sewa** | Daftar kontrak, pembuatan sewa dengan deteksi bentrok, detail tagihan per periode, catat pembayaran, akhiri sewa, ubah tanggal/harga, dan hapus dengan pengaman B10. |
-| 💳 **Pembayaran** | Daftar tagihan per periode dengan status otomatis, pencatatan pembayaran, riwayat transaksi, detail pembayaran, dan **pembatalan pembayaran beralasan** (bukan hapus permanen, sehingga jejak audit tetap ada dan periode dapat dibayar ulang). |
+| 💳 **Pembayaran** | Daftar tagihan per periode dengan status otomatis, pencatatan pembayaran, riwayat transaksi, detail pembayaran, **kuitansi siap cetak (A5)**, dan **pembatalan pembayaran beralasan** (bukan hapus permanen, sehingga jejak audit tetap ada dan periode dapat dibayar ulang). |
 | 🕘 **Riwayat** | Riwayat per penghuni, riwayat per kamar, linimasa transaksi, dan log aktivitas sistem **beserta pelaku (username)** setiap tindakan. |
 | ⚙️ **Pengaturan** | Informasi database, ekspor CSV/ZIP, dokumentasi aturan bisnis, kelola akun pengguna (khusus admin), dan profil tim. Tindakan pemeliharaan (muat ulang data contoh, hapus transaksi, bersihkan penghuni, reset total) hanya dapat dijalankan **admin**. |
 | 🔐 **Masuk & Daftar** | Tab **Masuk** dengan username/password dan tab **Daftar** dengan kode undangan (akun baru otomatis Pengelola). Setiap pengguna yang sudah masuk dapat **mengganti sandinya sendiri** melalui sidebar. Sesi disimpan di `st.session_state` dan tombol keluar ada di sidebar. |
@@ -27,6 +27,7 @@ Fitur pendukung:
 - **Harga sewa disalin** saat kontrak dibuat agar riwayat tidak berubah ketika harga kamar berubah.
 - **Log aktivitas** untuk tambah, ubah, hapus, pembayaran, pembatalan, dan reset — mencatat **pelaku** (username) yang menjalankannya.
 - **Pembatalan pembayaran beralasan**: baris pembayaran tidak dihapus permanen, tetap tersimpan sebagai jejak audit, dan periode yang dibatalkan boleh dibayar ulang.
+- **Kuitansi pembayaran siap cetak** dari detail pembayaran (ukuran A5): pratinjau, tombol cetak/Simpan PDF, dan unduhan HTML mandiri. Hanya tersedia untuk pembayaran aktif; nominal disertai terbilang dan cap **LUNAS**.
 - **Ganti sandi mandiri** untuk semua peran; tindakan khusus admin (kelola akun, reset password, pemeliharaan database) ditolak di lapisan logika, bukan hanya dengan menonaktifkan tombol.
 - Ekspor data ke **CSV** dan **ZIP berisi 5 CSV**.
 - Pesan kesalahan yang ramah untuk pelanggaran aturan bisnis.
@@ -52,6 +53,10 @@ Log aktivitas menampilkan pelaku:
 Ganti sandi mandiri dari sidebar:
 
 ![Form ganti sandi](docs/tampilan/ganti-sandi.png)
+
+Kuitansi pembayaran siap cetak (A5):
+
+![Kuitansi pembayaran](docs/tampilan/kuitansi.png)
 
 Screenshot lain (portal penghuni, kelola pengguna, pembayaran ulang setelah pembatalan) ada di folder [`docs/tampilan`](docs/tampilan).
 
@@ -369,7 +374,8 @@ KOSPACE FINAL/
 - Portal penghuni bersifat baca-saja; belum ada pembayaran mandiri dari portal.
 - Akun baru melalui pendaftaran mandiri selalu berperan **Pengelola**; akun Penghuni hanya dibuat admin dengan tautan data penghuni.
 - Belum ada pembayaran online.
-- Belum ada deposit, token listrik, kuitansi, atau pengingat WhatsApp.
+- Belum ada deposit, token listrik, atau pengingat WhatsApp.
+- Kuitansi berupa dokumen HTML siap cetak; PDF dihasilkan melalui dialog cetak browser (**Save as PDF**), belum ada PDF yang dibuat di server. Kuitansi diunduh dari halaman **Pembayaran**, belum tersedia di portal penghuni.
 - Nominal pembayaran harus penuh sesuai harga sewa (tidak ada pembayaran sebagian).
 
 ---
