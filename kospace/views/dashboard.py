@@ -19,13 +19,35 @@ def _open(page: str, **state):
 
 
 def render() -> None:
-    m = logic.dashboard_metrics()
     ui.page_header(
         "🏠",
         "Dashboard",
         "Ringkasan administrasi KOSPACE hari ini",
     )
     ui.show_flash()
+
+    hari_ini = date.today()
+    tahun_tersedia = sorted(
+        {hari_ini.year} | {int(p["periode_tahun"]) for p in db.list_pembayaran()},
+        reverse=True,
+    )
+    f1, f2, f3 = st.columns([1.1, 1, 2.9])
+    with f1:
+        pilih_bulan = st.selectbox(
+            "Bulan periode", list(range(1, 13)),
+            index=hari_ini.month - 1, format_func=logic.month_label,
+            key="dash_periode_bulan",
+        )
+    with f2:
+        pilih_tahun = st.selectbox(
+            "Tahun periode", tahun_tersedia, key="dash_periode_tahun"
+        )
+    with f3:
+        st.caption(
+            "Indikator penerimaan dan grafik pendapatan mengikuti periode yang dipilih. "
+            "Jumlah kamar, sewa, dan tunggakan selalu menampilkan kondisi terkini."
+        )
+    m = logic.dashboard_metrics(pilih_bulan, pilih_tahun)
 
     if m["is_demo"]:
         st.info(
@@ -85,7 +107,11 @@ def render() -> None:
 
     k4, k5, k6 = st.columns(3)
     with k4:
-        ui.stat_card("Penerimaan bulan ini", ui.rupiah(m["penerimaan_bulan_ini"]), f"{m['transaksi_bulan_ini']} transaksi tercatat", "💰", "teal")
+        ui.stat_card(
+            f"Penerimaan {logic.month_label(pilih_bulan)} {pilih_tahun}",
+            ui.rupiah(m["penerimaan_periode"]),
+            f"{m['transaksi_periode']} transaksi tercatat", "💰", "teal",
+        )
     with k5:
         ui.stat_card("Tunggakan", ui.rupiah(m["tunggakan_nominal"]), f"{m['tunggakan_count']} tagihan terlambat", "⏰", "rose")
     with k6:
@@ -106,7 +132,10 @@ def render() -> None:
             color=["#2dd4bf", "#0e7490"],
         )
     with c2:
-        ui.section("Pendapatan 6 bulan terakhir", "Berdasarkan tanggal pembayaran diterima")
+        ui.section(
+            "Pendapatan 6 bulan terakhir",
+            f"Berdasarkan tanggal pembayaran, s.d. {logic.month_label(pilih_bulan)} {pilih_tahun}",
+        )
         df_rev = pd.DataFrame(m["revenue"])
         st.bar_chart(
             df_rev,
@@ -184,13 +213,14 @@ def render() -> None:
     st.write("")
     ui.section("Aktivitas terbaru", "Jejak perubahan data terakhir di sistem")
     items = []
-    icons = {"Tambah": "➕", "Ubah": "✏️", "Hapus": "🗑️", "Bayar": "💳", "Selesai": "✅", "Sistem": "⚙️"}
+    icons = {"Tambah": "➕", "Ubah": "✏️", "Hapus": "🗑️", "Batal": "⚪", "Bayar": "💳", "Selesai": "✅", "Sistem": "⚙️"}
     for log in m["logs"]:
+        oleh = f" · oleh {log['pengguna']}" if log.get("pengguna") else ""
         items.append(
             {
                 "icon": icons.get(log["aksi"], "•"),
                 "title": f"{log['aksi']} {log['entitas']}",
-                "subtitle": log["keterangan"] or "",
+                "subtitle": (log["keterangan"] or "") + oleh,
                 "time": ui.fmt_datetime(log["waktu"]),
             }
         )

@@ -61,6 +61,8 @@ def _zip_semua() -> bytes:
             "periode_bulan": p["periode_bulan"], "periode_tahun": p["periode_tahun"],
             "tanggal_bayar": p["tanggal_bayar"], "nominal": p["nominal"],
             "status_pembayaran": p["status_pembayaran"],
+            "dibatalkan": p["dibatalkan"], "alasan_batal": p["alasan_batal"],
+            "dibatalkan_pada": p["dibatalkan_pada"],
         }
         for p in db.list_pembayaran()
     ]
@@ -391,6 +393,8 @@ def render() -> None:
                 "periode_bulan": p["periode_bulan"], "periode_tahun": p["periode_tahun"],
                 "tanggal_bayar": p["tanggal_bayar"], "nominal": p["nominal"],
                 "status_pembayaran": p["status_pembayaran"],
+                "dibatalkan": p["dibatalkan"], "alasan_batal": p["alasan_batal"],
+                "dibatalkan_pada": p["dibatalkan_pada"],
             }
             for p in db.list_pembayaran()
         ]
@@ -432,7 +436,8 @@ def render() -> None:
                 data=_csv(
                     [
                         {
-                            "waktu": log["waktu"], "aksi": log["aksi"],
+                            "waktu": log["waktu"], "pelaku": log["pengguna"] or "sistem",
+                            "aksi": log["aksi"],
                             "entitas": log["entitas"], "keterangan": log["keterangan"],
                         }
                         for log in db.list_log(1000)
@@ -473,12 +478,14 @@ def render() -> None:
                 "- Kamar tidak bisa dihapus jika punya riwayat sewa.\n"
                 "- Penghuni tidak bisa dihapus jika punya catatan sewa.\n"
                 "- Sewa tidak bisa dihapus jika sudah ada pembayaran.\n"
-                "- Pembayaran boleh dihapus untuk memperbaiki salah catat."
+                "- Pembayaran tidak dihapus permanen: gunakan **Batalkan** dengan alasan agar "
+                "jejak audit tetap tersimpan dan periode dapat dibayar ulang."
             )
         with st.expander("🔁 B14 — Satu periode hanya sekali"):
             st.markdown(
-                "Sewa hanya boleh memiliki **satu pembayaran untuk bulan dan tahun yang sama**. "
-                "Pembayaran kedua untuk periode yang sama ditolak."
+                "Sewa hanya boleh memiliki **satu pembayaran aktif untuk bulan dan tahun yang sama**. "
+                "Pembayaran kedua untuk periode yang sama ditolak. Setelah pembayaran dibatalkan, "
+                "periode tersebut boleh dibayar ulang."
             )
         with st.expander("🚦 Status kamar otomatis"):
             st.markdown(
@@ -602,5 +609,5 @@ def render() -> None:
         )
         st.caption(
             "Dosen pengampu: Dwi Budi Santoso, S.Kom., M.Kom. · "
-            f"Versi aplikasi 1.0 · Database SQLite · {info['size_kb']} KB"
+            f"Versi aplikasi 1.1 · Database SQLite · {info['size_kb']} KB"
         )

@@ -395,7 +395,8 @@ def render() -> None:
                         "Tanggal": ui.fmt_date(b["tanggal_bayar"]),
                         "Periode": f"{logic.month_label(b['periode_bulan'])} {b['periode_tahun']}",
                         "Nominal": ui.rupiah(b["nominal"]),
-                        "Status": "🟢 Lunas",
+                        "Status": "⚪ Dibatalkan" if b["dibatalkan"] else "🟢 Lunas",
+                        "Keterangan": b["alasan_batal"] or "",
                     }
                     for b in pembayaran
                 ]

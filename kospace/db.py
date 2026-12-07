@@ -7,6 +7,7 @@ oleh seluruh halaman aplikasi.
 from __future__ import annotations
 
 import sqlite3
+import threading
 from contextlib import contextmanager
 from datetime import date, datetime
 from pathlib import Path
@@ -59,7 +60,9 @@ CREATE TABLE IF NOT EXISTS pembayaran (
     nominal            INTEGER NOT NULL CHECK (nominal > 0),
     status_pembayaran  TEXT NOT NULL DEFAULT 'Lunas'
                        CHECK (status_pembayaran IN ('Lunas', 'Belum Dibayar', 'Terlambat')),
-    UNIQUE (id_sewa, periode_bulan, periode_tahun),
+    dibatalkan         INTEGER NOT NULL DEFAULT 0,
+    alasan_batal       TEXT,
+    dibatalkan_pada    TEXT,
     FOREIGN KEY (id_sewa) REFERENCES sewa(id_sewa)
         ON DELETE RESTRICT ON UPDATE RESTRICT
 );
@@ -69,7 +72,8 @@ CREATE TABLE IF NOT EXISTS log_aktivitas (
     waktu       TEXT NOT NULL,
     aksi        TEXT NOT NULL,
     entitas     TEXT NOT NULL,
-    keterangan  TEXT
+    keterangan  TEXT,
+    pengguna    TEXT
 );
 
 CREATE TABLE IF NOT EXISTS meta (
@@ -109,15 +113,86 @@ def init_db() -> None:
     with connection() as conn:
         conn.execute("PRAGMA journal_mode = WAL")
         conn.executescript(SCHEMA)
+        _migrate_log_aktivitas(conn)
+        _migrate_pembayaran(conn)
         conn.execute(
-            "INSERT OR IGNORE INTO meta (kunci, nilai) VALUES ('versi', '1.0')"
+            "INSERT OR IGNORE INTO meta (kunci, nilai) VALUES ('versi', '1.1')"
         )
+        conn.execute("UPDATE meta SET nilai = '1.1' WHERE kunci = 'versi'")
         total = conn.execute("SELECT COUNT(*) FROM kamar").fetchone()[0]
         if total == 0:
             _seed_rooms(conn)
             conn.execute(
                 "INSERT OR REPLACE INTO meta (kunci, nilai) VALUES ('rooms_seeded', '1')"
             )
+
+
+def _migrate_log_aktivitas(conn: sqlite3.Connection) -> None:
+    """Database lama belum punya kolom pelaku pada log aktivitas."""
+    kolom = {row["name"] for row in conn.execute("PRAGMA table_info(log_aktivitas)").fetchall()}
+    if "pengguna" not in kolom:
+        conn.execute("ALTER TABLE log_aktivitas ADD COLUMN pengguna TEXT")
+
+
+def _migrate_pembayaran(conn: sqlite3.Connection) -> None:
+    """Tambahkan kolom pembatalan dan lepaskan UNIQUE lama.
+
+    Skema awal memakai UNIQUE(id_sewa, periode) sehingga periode yang sudah
+    dibatalkan tidak bisa dibayar ulang. Tabel dibangun ulang hanya bila
+    constraint lama masih ada; baris pembayaran tetap dipertahankan.
+    """
+    kolom = {row["name"] for row in conn.execute("PRAGMA table_info(pembayaran)").fetchall()}
+    for nama, definisi in (
+        ("dibatalkan", "INTEGER NOT NULL DEFAULT 0"),
+        ("alasan_batal", "TEXT"),
+        ("dibatalkan_pada", "TEXT"),
+    ):
+        if nama not in kolom:
+            conn.execute(f"ALTER TABLE pembayaran ADD COLUMN {nama} {definisi}")
+
+    indeks = conn.execute("PRAGMA index_list(pembayaran)").fetchall()
+    if any(row["origin"] == "u" for row in indeks):
+        conn.execute("ALTER TABLE pembayaran RENAME TO pembayaran_lama")
+        conn.execute(
+            """
+            CREATE TABLE pembayaran (
+                id_pembayaran      TEXT PRIMARY KEY,
+                id_sewa            TEXT NOT NULL,
+                periode_bulan      INTEGER NOT NULL CHECK (periode_bulan BETWEEN 1 AND 12),
+                periode_tahun      INTEGER NOT NULL CHECK (periode_tahun BETWEEN 2000 AND 2100),
+                tanggal_bayar      TEXT NOT NULL,
+                nominal            INTEGER NOT NULL CHECK (nominal > 0),
+                status_pembayaran  TEXT NOT NULL DEFAULT 'Lunas'
+                                   CHECK (status_pembayaran IN ('Lunas', 'Belum Dibayar', 'Terlambat')),
+                dibatalkan         INTEGER NOT NULL DEFAULT 0,
+                alasan_batal       TEXT,
+                dibatalkan_pada    TEXT,
+                FOREIGN KEY (id_sewa) REFERENCES sewa(id_sewa)
+                    ON DELETE RESTRICT ON UPDATE RESTRICT
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO pembayaran (id_pembayaran, id_sewa, periode_bulan,
+                periode_tahun, tanggal_bayar, nominal, status_pembayaran,
+                dibatalkan, alasan_batal, dibatalkan_pada)
+            SELECT id_pembayaran, id_sewa, periode_bulan, periode_tahun,
+                   tanggal_bayar, nominal, status_pembayaran,
+                   dibatalkan, alasan_batal, dibatalkan_pada
+              FROM pembayaran_lama
+            """
+        )
+        conn.execute("DROP TABLE pembayaran_lama")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_bayar_sewa ON pembayaran(id_sewa)")
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_bayar_periode ON pembayaran(periode_tahun, periode_bulan)"
+        )
+
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_bayar_aktif "
+        "ON pembayaran(id_sewa, periode_bulan, periode_tahun) WHERE dibatalkan = 0"
+    )
 
 
 def _seed_rooms(conn: sqlite3.Connection) -> None:
@@ -147,6 +222,18 @@ def _seed_rooms(conn: sqlite3.Connection) -> None:
 # ---------------------------------------------------------------------------
 # Primitif
 # ---------------------------------------------------------------------------
+_aktor = threading.local()
+
+
+def set_actor(nama: str | None) -> None:
+    """Simpan username pelaku untuk sesi halaman Streamlit yang sedang berjalan."""
+    _aktor.nama = (nama or "").strip() or None
+
+
+def current_actor() -> str | None:
+    return getattr(_aktor, "nama", None)
+
+
 def fetch_all(sql: str, params: tuple = ()) -> list[dict]:
     with connection() as conn:
         return [dict(row) for row in conn.execute(sql, params).fetchall()]
@@ -178,8 +265,15 @@ def next_id(conn: sqlite3.Connection, table: str, pk: str, prefix: str) -> str:
 
 def log(conn: sqlite3.Connection, aksi: str, entitas: str, keterangan: str) -> None:
     conn.execute(
-        "INSERT INTO log_aktivitas (waktu, aksi, entitas, keterangan) VALUES (?, ?, ?, ?)",
-        (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), aksi, entitas, keterangan),
+        "INSERT INTO log_aktivitas (waktu, aksi, entitas, keterangan, pengguna) "
+        "VALUES (?, ?, ?, ?, ?)",
+        (
+            datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            aksi,
+            entitas,
+            keterangan,
+            current_actor(),
+        ),
     )
 
 
@@ -312,9 +406,10 @@ def list_sewa() -> list[dict]:
         """
         SELECT s.*, p.nama, p.telepon, p.telepon_ortu,
                k.nomor_kamar, k.tipe, k.fasilitas,
-               (SELECT COUNT(*) FROM pembayaran b WHERE b.id_sewa = s.id_sewa) AS jml_bayar,
+               (SELECT COUNT(*) FROM pembayaran b
+                 WHERE b.id_sewa = s.id_sewa AND b.dibatalkan = 0) AS jml_bayar,
                (SELECT COALESCE(SUM(b.nominal), 0) FROM pembayaran b
-                 WHERE b.id_sewa = s.id_sewa) AS total_bayar
+                 WHERE b.id_sewa = s.id_sewa AND b.dibatalkan = 0) AS total_bayar
           FROM sewa s
           JOIN penghuni p ON p.id_penghuni = s.id_penghuni
           JOIN kamar k ON k.id_kamar = s.id_kamar
@@ -328,9 +423,10 @@ def get_sewa(id_sewa: str) -> dict | None:
         """
         SELECT s.*, p.nama, p.telepon, p.telepon_ortu, p.alamat,
                k.nomor_kamar, k.tipe, k.fasilitas,
-               (SELECT COUNT(*) FROM pembayaran b WHERE b.id_sewa = s.id_sewa) AS jml_bayar,
+               (SELECT COUNT(*) FROM pembayaran b
+                 WHERE b.id_sewa = s.id_sewa AND b.dibatalkan = 0) AS jml_bayar,
                (SELECT COALESCE(SUM(b.nominal), 0) FROM pembayaran b
-                 WHERE b.id_sewa = s.id_sewa) AS total_bayar
+                 WHERE b.id_sewa = s.id_sewa AND b.dibatalkan = 0) AS total_bayar
           FROM sewa s
           JOIN penghuni p ON p.id_penghuni = s.id_penghuni
           JOIN kamar k ON k.id_kamar = s.id_kamar
@@ -402,6 +498,8 @@ def pembayaran_for_kamar(id_kamar: str) -> list[dict]:
 def payments_map() -> dict[tuple[str, int, int], dict]:
     data = {}
     for row in list_pembayaran():
+        if row["dibatalkan"]:
+            continue
         data[(row["id_sewa"], row["periode_tahun"], row["periode_bulan"])] = row
     return data
 

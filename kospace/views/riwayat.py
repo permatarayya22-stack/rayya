@@ -42,7 +42,8 @@ def _tabel_bayar(rows: list[dict], key: str = "") -> None:
             "Kamar": p["nomor_kamar"],
             "Periode": f"{logic.month_label(p['periode_bulan'])} {p['periode_tahun']}",
             "Nominal": ui.rupiah(p["nominal"]),
-            "Status": "🟢 Lunas",
+            "Status": "⚪ Dibatalkan" if p["dibatalkan"] else "🟢 Lunas",
+            "Keterangan": p["alasan_batal"] or "",
         }
         for p in rows
     ]
@@ -272,12 +273,13 @@ def render() -> None:
     # LOG AKTIVITAS
     # ------------------------------------------------------------------
     with tab_log:
-        ui.section("Log aktivitas sistem", "Jejak tambah, ubah, hapus, dan pembayaran")
+        ui.section("Log aktivitas sistem", "Jejak tambah, ubah, hapus, pembatalan, dan pembayaran")
         logs = db.list_log(300)
         if logs:
             rows = [
                 {
                     "Waktu": ui.fmt_datetime(log["waktu"]),
+                    "Pelaku": log["pengguna"] or "sistem",
                     "Aksi": log["aksi"],
                     "Entitas": log["entitas"],
                     "Keterangan": log["keterangan"] or "—",
@@ -291,6 +293,7 @@ def render() -> None:
                     [
                         {
                             "waktu": log["waktu"],
+                            "pelaku": log["pengguna"] or "sistem",
                             "aksi": log["aksi"],
                             "entitas": log["entitas"],
                             "keterangan": log["keterangan"],

@@ -36,6 +36,23 @@ class AuthError(Exception):
     """Kesalahan autentikasi yang aman ditampilkan ke pengguna."""
 
 
+def _catat_log(aksi: str, keterangan: str) -> None:
+    """Catat perubahan akun pada log aktivitas operasional (bila tersedia)."""
+    try:
+        from . import db
+
+        with db.connection() as conn:
+            db.log(conn, aksi, "Pengguna", keterangan)
+    except Exception:
+        pass
+
+
+def _wajib_admin(aksi: str) -> None:
+    user = current_user()
+    if user is not None and user.get("role") != "admin":
+        raise AuthError(f"{aksi} hanya dapat dilakukan oleh admin.")
+
+
 # ---------------------------------------------------------------------------
 # Hash & validasi
 # ---------------------------------------------------------------------------
@@ -245,10 +262,31 @@ def register(username, password, confirm, code) -> dict:
 
 
 def reset_password(username, password) -> None:
+    _wajib_admin("Reset password pengguna")
     row = users.find_by_username(normalize_username(username))
     if row is None:
         raise AuthError("Pengguna tidak ditemukan.")
     users.set_password_hash(row["id"], hash_password(validate_password(password)))
+    _catat_log("Ubah sandi", f"Admin mereset password {row['username']}")
+
+
+def change_password(old, new, confirm=None) -> None:
+    """Ganti sandi mandiri untuk pengguna yang sedang masuk."""
+    user = current_user()
+    if user is None:
+        raise AuthError("Sesi berakhir. Silakan masuk kembali.")
+    sandi_baru = validate_password(new)
+    if confirm is not None and str(new) != str(confirm):
+        raise AuthError("Konfirmasi password baru tidak sama.")
+    row = users.find_by_username(normalize_username(user.get("username")))
+    if row is None:
+        raise AuthError("Akun tidak ditemukan.")
+    if not verify_password(row["password_hash"], str(old or "")):
+        raise AuthError("Password lama salah.")
+    if verify_password(row["password_hash"], sandi_baru):
+        raise AuthError("Password baru harus berbeda dari password lama.")
+    users.set_password_hash(row["id"], hash_password(sandi_baru))
+    _catat_log("Ubah sandi", f"{row['username']} mengganti password sendiri")
 
 
 def list_users() -> list[dict]:
@@ -256,7 +294,9 @@ def list_users() -> list[dict]:
 
 
 def set_user_active(user_id: int, active: bool) -> None:
+    _wajib_admin("Mengubah status akun")
     users.set_active(user_id, active)
+    _catat_log("Ubah", f"Akun id {user_id} {'diaktifkan' if active else 'dinonaktifkan'}")
 
 
 # ---------------------------------------------------------------------------

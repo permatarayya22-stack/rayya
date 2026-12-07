@@ -124,11 +124,31 @@ def _sidebar(pages: dict) -> str:
               </div>
             </div>
             <div style="font-size:10px;color:#5eead4;letter-spacing:.4px;padding:8px 2px 2px;">
-              KOSPACE v1.0 · SQLite · Streamlit
+              KOSPACE v1.1 · SQLite · Streamlit
             </div>
             """,
             unsafe_allow_html=True,
         )
+
+        with st.expander("🔑 Ganti sandi"):
+            with st.form("form_ganti_sandi", clear_on_submit=True):
+                lama = st.text_input("Password lama", type="password")
+                baru = st.text_input(
+                    "Password baru", type="password",
+                    help=f"Minimal {auth.MIN_PASSWORD} karakter.",
+                )
+                ulang = st.text_input("Ulangi password baru", type="password")
+                simpan = st.form_submit_button("Simpan password", width="stretch")
+            if simpan:
+                try:
+                    auth.change_password(lama, baru, ulang)
+                except auth.AuthError as exc:
+                    st.error(str(exc))
+                except Exception:
+                    st.error("Gagal mengganti password. Silakan coba lagi.")
+                else:
+                    ui.flash("success", "Password berhasil diganti. Gunakan password baru saat masuk berikutnya.")
+                    st.rerun()
 
         if st.button("Keluar", key="btn_logout", width="stretch"):
             auth.logout()
@@ -147,10 +167,12 @@ def main() -> None:
     auth.bootstrap()
 
     if not auth.is_logged_in():
+        db.set_actor(None)
         login.render()
         return
 
     user = auth.current_user() or {}
+    db.set_actor(user.get("username"))
     pages = _pages_for(user.get("role"))
     _siapkan_navigasi(pages)
     pilihan = _sidebar(pages)

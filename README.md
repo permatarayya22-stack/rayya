@@ -10,14 +10,14 @@ Seluruh antarmuka menggunakan **Bahasa Indonesia**. Ada tiga peran: **Admin** (a
 
 | Halaman | Isi |
 |---|---|
-| 🏠 **Dashboard** | Ringkasan kamar, okupansi, penerimaan bulan ini, tunggakan, grafik pendapatan 6 bulan, pembayaran terbaru, sewa aktif, dan aktivitas terakhir. |
+| 🏠 **Dashboard** | Ringkasan kamar, okupansi, penerimaan periode (bisa dipilih bulan/tahun), tunggakan, grafik pendapatan 6 bulan yang mengikuti periode terpilih, pembayaran terbaru, sewa aktif, dan aktivitas terakhir. |
 | 🚪 **Kamar** | Daftar dan filter 25 kamar, rekap per tipe, tambah kamar, detail kamar, ubah, dan hapus dengan pengaman B10. |
 | 👤 **Penghuni** | Daftar dan pencarian penghuni, tambah, detail profil, riwayat sewa/pembayaran, ubah, dan hapus dengan pengaman B10. |
 | 📄 **Sewa** | Daftar kontrak, pembuatan sewa dengan deteksi bentrok, detail tagihan per periode, catat pembayaran, akhiri sewa, ubah tanggal/harga, dan hapus dengan pengaman B10. |
-| 💳 **Pembayaran** | Daftar tagihan per periode dengan status otomatis, pencatatan pembayaran, riwayat transaksi, detail pembayaran, dan koreksi/hapus pembayaran. |
-| 🕘 **Riwayat** | Riwayat per penghuni, riwayat per kamar, linimasa transaksi, dan log aktivitas sistem. |
+| 💳 **Pembayaran** | Daftar tagihan per periode dengan status otomatis, pencatatan pembayaran, riwayat transaksi, detail pembayaran, dan **pembatalan pembayaran beralasan** (bukan hapus permanen, sehingga jejak audit tetap ada dan periode dapat dibayar ulang). |
+| 🕘 **Riwayat** | Riwayat per penghuni, riwayat per kamar, linimasa transaksi, dan log aktivitas sistem **beserta pelaku (username)** setiap tindakan. |
 | ⚙️ **Pengaturan** | Informasi database, ekspor CSV/ZIP, dokumentasi aturan bisnis, kelola akun pengguna (khusus admin), dan profil tim. Tindakan pemeliharaan (muat ulang data contoh, hapus transaksi, bersihkan penghuni, reset total) hanya dapat dijalankan **admin**. |
-| 🔐 **Masuk & Daftar** | Tab **Masuk** dengan username/password dan tab **Daftar** dengan kode undangan (akun baru otomatis Pengelola). Sesi disimpan di `st.session_state` dan tombol keluar ada di sidebar. |
+| 🔐 **Masuk & Daftar** | Tab **Masuk** dengan username/password dan tab **Daftar** dengan kode undangan (akun baru otomatis Pengelola). Setiap pengguna yang sudah masuk dapat **mengganti sandinya sendiri** melalui sidebar. Sesi disimpan di `st.session_state` dan tombol keluar ada di sidebar. |
 | 🏡 **Portal Saya** | Hanya untuk akun berperan Penghuni: kamar yang dihuni, kontrak sewa, seluruh tagihan per periode beserta status, dan riwayat pembayaran milik akun tersebut (baca-saja). |
 
 Fitur pendukung:
@@ -25,11 +25,35 @@ Fitur pendukung:
 - Status **kamar**, **sewa**, dan **pembayaran** diperbarui otomatis.
 - Pencegahan **jadwal sewa bertabrakan** pada kamar yang sama.
 - **Harga sewa disalin** saat kontrak dibuat agar riwayat tidak berubah ketika harga kamar berubah.
-- **Log aktivitas** untuk tambah, ubah, hapus, pembayaran, dan reset.
+- **Log aktivitas** untuk tambah, ubah, hapus, pembayaran, pembatalan, dan reset — mencatat **pelaku** (username) yang menjalankannya.
+- **Pembatalan pembayaran beralasan**: baris pembayaran tidak dihapus permanen, tetap tersimpan sebagai jejak audit, dan periode yang dibatalkan boleh dibayar ulang.
+- **Ganti sandi mandiri** untuk semua peran; tindakan khusus admin (kelola akun, reset password, pemeliharaan database) ditolak di lapisan logika, bukan hanya dengan menonaktifkan tombol.
 - Ekspor data ke **CSV** dan **ZIP berisi 5 CSV**.
 - Pesan kesalahan yang ramah untuk pelanggaran aturan bisnis.
 - Tombol aksi pada Dashboard langsung membuka tab yang dituju (mis. **Catat pembayaran** membuka tab pencatatan).
 - Tampilan responsif dengan sidebar, kartu statistik, badge status, dan grafik.
+
+---
+
+## 🖼️ Tampilan aplikasi
+
+Dashboard dengan pemilih periode:
+
+![Dashboard dengan filter bulan/tahun](docs/tampilan/dashboard-periode.png)
+
+Pembayaran yang dibatalkan tetap tersimpan sebagai jejak audit:
+
+![Detail pembayaran dibatalkan](docs/tampilan/pembayaran-dibatalkan.png)
+
+Log aktivitas menampilkan pelaku:
+
+![Log aktivitas dengan kolom pelaku](docs/tampilan/riwayat-log-pelaku.png)
+
+Ganti sandi mandiri dari sidebar:
+
+![Form ganti sandi](docs/tampilan/ganti-sandi.png)
+
+Screenshot lain (portal penghuni, kelola pengguna, pembayaran ulang setelah pembatalan) ada di folder [`docs/tampilan`](docs/tampilan).
 
 ---
 
@@ -104,6 +128,10 @@ Tekan `Ctrl + C` di terminal.
 5. Lima percobaan login gagal berturut-turut membuat akun terkunci selama 15 menit.
 6. Password disimpan sebagai hash Argon2id (parameter `t=3, m=64 MiB, p=4`); password asli tidak pernah disimpan.
 
+### Ganti sandi mandiri
+
+Setiap pengguna yang sudah masuk — **Admin**, **Pengelola**, maupun **Penghuni** — dapat membuka **🔑 Ganti sandi** di sidebar, lalu mengisi password lama, password baru (minimal 12 karakter), dan ulangi password baru. Password lama diverifikasi dengan hash yang tersimpan, password baru tidak boleh sama dengan yang lama, dan perubahan dicatat di log aktivitas sebagai `username mengganti password sendiri`. Fitur ini tidak bergantung pada admin; admin tetap dapat mereset password akun lain di **Pengaturan > Pengguna**.
+
 ### Peran pengguna
 
 | Peran | Navigasi | Catatan |
@@ -165,12 +193,14 @@ Setelah akun dibuat, penghuni login sendiri di tab **🔑 Masuk** dengan usernam
 | `kamar` | `id_kamar` | `nomor_kamar` (unik), `tipe`, `harga_bulanan`, `fasilitas`, `status` |
 | `penghuni` | `id_penghuni` | `nama`, `telepon`, `telepon_ortu`, `alamat` |
 | `sewa` | `id_sewa` | `id_penghuni` (FK), `id_kamar` (FK), `tanggal_mulai`, `tanggal_selesai`, `durasi`, `harga_bulanan`, `status_sewa` |
-| `pembayaran` | `id_pembayaran` | `id_sewa` (FK), `periode_bulan`, `periode_tahun`, `tanggal_bayar`, `nominal`, `status_pembayaran` |
+| `pembayaran` | `id_pembayaran` | `id_sewa` (FK), `periode_bulan`, `periode_tahun`, `tanggal_bayar`, `nominal`, `status_pembayaran`, `dibatalkan`, `alasan_batal`, `dibatalkan_pada` |
 
 Tabel tambahan:
 
-- `log_aktivitas` — jejak aktivitas sistem.
+- `log_aktivitas` — jejak aktivitas sistem, termasuk kolom `pengguna` (pelaku; `NULL`/`sistem` untuk tindakan CLI atau seed).
 - `meta` — penanda inisialisasi dan status data contoh.
+
+Skema `kospace.db` lama dimigrasi otomatis saat aplikasi dijalankan: kolom `pengguna` ditambahkan ke `log_aktivitas`, kolom pembatalan ditambahkan ke `pembayaran`, dan constraint `UNIQUE` lama diganti indeks unik parsial `uq_bayar_aktif` yang hanya berlaku untuk pembayaran aktif (`dibatalkan = 0`).
 
 ### Format ID otomatis
 
@@ -213,10 +243,10 @@ Nominal harus **lebih dari 0** dan **sama dengan `harga_bulanan` pada sewa**. Pe
 - Kamar tidak bisa dihapus jika memiliki riwayat sewa.
 - Penghuni tidak bisa dihapus jika memiliki catatan sewa.
 - Sewa tidak bisa dihapus jika sudah memiliki pembayaran.
-- Pembayaran boleh dihapus untuk memperbaiki salah catat.
+- **Pembayaran tidak dihapus permanen.** Salah catat dikoreksi dengan **Batalkan** disertai alasan; baris tetap tersimpan sebagai jejak audit dan tidak dihitung dalam rekap, tagihan, maupun penerimaan.
 
-### B14 — Satu periode hanya sekali
-Satu sewa hanya boleh memiliki satu pembayaran untuk kombinasi bulan dan tahun yang sama. Upaya pembayaran ganda ditolak. Database juga memiliki `UNIQUE (id_sewa, periode_bulan, periode_tahun)`.
+### B14 — Satu periode hanya sekali (untuk pembayaran aktif)
+Satu sewa hanya boleh memiliki **satu pembayaran aktif** untuk kombinasi bulan dan tahun yang sama. Upaya pembayaran ganda ditolak. Database menegakkannya dengan indeks unik parsial `uq_bayar_aktif` pada `(id_sewa, periode_bulan, periode_tahun) WHERE dibatalkan = 0`. Setelah pembayaran dibatalkan, periode tersebut sah untuk dibayar ulang (baris lama tetap tersimpan dengan `dibatalkan = 1`).
 
 ### Deteksi jadwal bertabrakan
 Dua sewa pada kamar yang sama dianggap bentrok jika:
@@ -238,7 +268,8 @@ Sistem menampilkan detail sewa yang bentrok dan menyarankan tanggal mulai setela
 - `Selesai` — tanggal selesai sudah terlewati, atau sewa diakhiri lebih awal.
 
 **Status pembayaran per periode**
-- `Lunas` — pembayaran periode tersebut sudah dicatat.
+- `Lunas` — ada pembayaran aktif untuk periode tersebut.
+- `Dibatalkan` — pembayaran pernah dicatat lalu dibatalkan beserta alasannya; baris tetap tampil di riwayat tetapi tidak dihitung sebagai penerimaan.
 - `Belum Dibayar` — belum dibayar dan belum melewati jatuh tempo.
 - `Terlambat` — belum dibayar dan sudah melewati jatuh tempo.
 
@@ -280,6 +311,7 @@ Di **Pengaturan → Ekspor data** tersedia:
 
 - ZIP berisi `kamar.csv`, `penghuni.csv`, `sewa.csv`, `pembayaran.csv`, dan `tagihan.csv`.
 - Unduhan CSV terpisah untuk setiap entitas.
+- CSV `pembayaran` / `tagihan` memuat kolom `dibatalkan`, `alasan_batal`, dan `dibatalkan_pada` agar pembatalan tetap terlihat; CSV log memuat kolom `pelaku`.
 - CSV menggunakan encoding UTF-8 dan tanggal format database `YYYY-MM-DD` agar mudah diolah di Excel.
 
 Daftar tagihan dan riwayat pembayaran juga dapat diunduh langsung dari halaman **Pembayaran**, sedangkan linimasa dan log dapat diunduh dari halaman **Riwayat**.

@@ -236,7 +236,8 @@ def render() -> None:
                         "Kamar": b["nomor_kamar"],
                         "Periode": f"{logic.month_label(b['periode_bulan'])} {b['periode_tahun']}",
                         "Nominal": ui.rupiah(b["nominal"]),
-                        "Status": "🟢 Lunas",
+                        "Status": "⚪ Dibatalkan" if b["dibatalkan"] else "🟢 Lunas",
+                        "Keterangan": b["alasan_batal"] or "",
                     }
                     for b in fin["pembayaran"]
                 ]

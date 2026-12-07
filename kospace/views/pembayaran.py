@@ -18,12 +18,17 @@ def _to_csv(rows: list[dict]) -> bytes:
     return pd.DataFrame(rows).to_csv(index=False).encode("utf-8-sig")
 
 
+def _status_bayar(p: dict) -> str:
+    return "⚪ Dibatalkan" if p["dibatalkan"] else "🟢 Lunas"
+
+
 def render() -> None:
     pembayaran = db.list_pembayaran()
+    aktif = [p for p in pembayaran if not p["dibatalkan"]]
     bills = logic.build_bills()
     hari_ini = date.today()
     bulan_ini = [
-        p for p in pembayaran
+        p for p in aktif
         if (logic.parse_date(p["tanggal_bayar"]).year, logic.parse_date(p["tanggal_bayar"]).month)
         == (hari_ini.year, hari_ini.month)
     ]
@@ -42,7 +47,7 @@ def render() -> None:
     with c3:
         ui.stat_card("Terlambat", str(len(telat)), ui.rupiah(sum(int(b["nominal"]) for b in telat)), "⏰", "rose")
     with c4:
-        ui.stat_card("Total transaksi", str(len(pembayaran)), "Seluruh pembayaran tercatat", "📚", "teal")
+        ui.stat_card("Total transaksi", str(len(aktif)), "Transaksi aktif tercatat", "📚", "teal")
 
     st.write("")
     tab_tagihan, tab_catat, tab_riwayat = ui.tabbed(
@@ -239,8 +244,10 @@ def render() -> None:
                 continue
             hasil.append(p)
 
-        total = sum(int(p["nominal"]) for p in hasil)
-        st.caption(f"Menampilkan **{len(hasil)}** transaksi · total **{ui.rupiah(total)}**.")
+        total = sum(int(p["nominal"]) for p in hasil if not p["dibatalkan"])
+        st.caption(
+            f"Menampilkan **{len(hasil)}** transaksi · total aktif **{ui.rupiah(total)}**."
+        )
         if hasil:
             rows = [
                 {
@@ -251,7 +258,8 @@ def render() -> None:
                     "Sewa": p["id_sewa"],
                     "Periode": f"{logic.month_label(p['periode_bulan'])} {p['periode_tahun']}",
                     "Nominal": ui.rupiah(p["nominal"]),
-                    "Status": "🟢 Lunas",
+                    "Status": _status_bayar(p),
+                    "Keterangan": p["alasan_batal"] or "",
                 }
                 for p in hasil
             ]
@@ -270,6 +278,9 @@ def render() -> None:
                             "periode_tahun": p["periode_tahun"],
                             "nominal": p["nominal"],
                             "status": p["status_pembayaran"],
+                            "dibatalkan": p["dibatalkan"],
+                            "alasan_batal": p["alasan_batal"],
+                            "dibatalkan_pada": p["dibatalkan_pada"],
                         }
                         for p in hasil
                     ]
@@ -305,7 +316,7 @@ def render() -> None:
                     <div style="font-size:11px;letter-spacing:1.4px;text-transform:uppercase;color:#0e7490;font-weight:800;">Detail pembayaran</div>
                     <div style="font-size:24px;font-weight:800;color:#0f172a;">{ui.esc(p['id_pembayaran'])}</div>
                   </div>
-                  <div>{ui.status_badge('Lunas')}</div>
+                  <div>{ui.badge('Dibatalkan', 'slate') if p['dibatalkan'] else ui.status_badge('Lunas')}</div>
                 </div>
                 """,
                 unsafe_allow_html=True,
@@ -318,31 +329,48 @@ def render() -> None:
                     ("Periode", f"{logic.month_label(p['periode_bulan'])} {p['periode_tahun']}"),
                     ("Tanggal bayar", ui.fmt_date(p["tanggal_bayar"])),
                     ("Nominal", ui.rupiah(p["nominal"])),
-                    ("Status", ui.status_badge(p["status_pembayaran"])),
+                    ("Status", (
+                        ui.badge('Dibatalkan', 'slate') if p["dibatalkan"]
+                        else ui.status_badge(p["status_pembayaran"])
+                    )),
                     ("Masa sewa", f"{ui.fmt_date(p['tanggal_mulai'])} s.d. {ui.fmt_date(p['tanggal_selesai'])}"),
                 ],
                 cols=2,
             )
 
             st.write("")
-            with st.expander("🗑️ Hapus pembayaran (koreksi salah catat)"):
-                st.caption(
-                    "Pembayaran boleh dihapus hanya untuk memperbaiki salah catat. "
-                    "Penghapusan tidak memengaruhi tabel lain."
+            if p["dibatalkan"]:
+                st.info(
+                    f"Pembayaran ini **dibatalkan** pada {ui.fmt_datetime(p['dibatalkan_pada']) or '-'} "
+                    f"dengan alasan: {p['alasan_batal'] or '—'}. Baris tetap disimpan sebagai jejak audit; "
+                    "periode tersebut dapat dibayar ulang."
                 )
-                cek = st.checkbox(
-                    f"Saya yakin menghapus pembayaran {p['id_pembayaran']}.",
-                    key=f"hapus_bayar_cek_{p['id_pembayaran']}",
-                )
-                if st.button(
-                    "Hapus pembayaran", type="primary", disabled=not cek,
-                    key=f"hapus_bayar_btn_{p['id_pembayaran']}",
-                ):
-                    try:
-                        logic.delete_pembayaran(p["id_pembayaran"])
-                        ui.flash("success", f"Pembayaran {p['id_pembayaran']} berhasil dihapus.")
-                        st.rerun()
-                    except logic.BusinessError as exc:
-                        st.error(str(exc))
+            else:
+                with st.expander("⚪ Batalkan pembayaran (koreksi salah catat)"):
+                    st.caption(
+                        "Pembatalan tidak menghapus baris transaksi. Status berubah menjadi "
+                        "**Dibatalkan**, periode kembali menjadi tagihan, dan alasan tersimpan di riwayat "
+                        "serta log aktivitas."
+                    )
+                    alasan = st.text_input(
+                        "Alasan pembatalan",
+                        placeholder="Contoh: nominal salah input / dobel catat",
+                        key=f"batal_alasan_{p['id_pembayaran']}",
+                    )
+                    cek = st.checkbox(
+                        f"Saya yakin membatalkan pembayaran {p['id_pembayaran']}.",
+                        key=f"batal_cek_{p['id_pembayaran']}",
+                    )
+                    if st.button(
+                        "Batalkan pembayaran", type="primary",
+                        disabled=not (cek and alasan.strip()),
+                        key=f"batal_btn_{p['id_pembayaran']}",
+                    ):
+                        try:
+                            logic.cancel_pembayaran(p["id_pembayaran"], alasan)
+                            ui.flash("success", f"Pembayaran {p['id_pembayaran']} dibatalkan dan tetap tersimpan di riwayat.")
+                            st.rerun()
+                        except logic.BusinessError as exc:
+                            st.error(str(exc))
         else:
             ui.empty_state("🧾", "Belum ada transaksi", "Detail akan muncul setelah ada pembayaran.")

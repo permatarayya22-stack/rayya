@@ -175,6 +175,6 @@ def render() -> None:
             _render_daftar()
 
         st.markdown(
-            '<div class="ks-login-footer">KOSPACE v1.0 · Akun dikelola oleh admin</div>',
+            '<div class="ks-login-footer">KOSPACE v1.1 · Akun dikelola oleh admin</div>',
             unsafe_allow_html=True,
         )
