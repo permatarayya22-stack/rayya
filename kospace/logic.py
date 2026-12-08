@@ -39,9 +39,10 @@ class BusinessError(Exception):
     """Kesalahan yang ramah dibaca pengguna."""
 
 
-def _wajib_admin(aksi: str) -> None:
-    """Tolak tindakan istimewa di lapisan logika, bukan hanya di tampilan.
+def _wajib_operasional(aksi: str) -> None:
+    """Tolak tindakan tulis di lapisan logika, bukan hanya di tampilan.
 
+    Owner dan Admin boleh mengelola kamar, penghuni, sewa, dan pembayaran.
     Tanpa sesi (bootstrap/skrip pemeliharaan) pemeriksaan dilewati agar
     inisialisasi database pertama tetap berjalan.
     """
@@ -51,8 +52,16 @@ def _wajib_admin(aksi: str) -> None:
         pengguna = auth.current_user()
     except Exception:
         pengguna = None
-    if pengguna is not None and pengguna.get("role") != "admin":
-        raise BusinessError(f"{aksi} hanya dapat dilakukan oleh admin.")
+    if pengguna is not None and auth.normalize_role(pengguna.get("role")) not in (
+        auth.ROLE_OWNER,
+        auth.ROLE_ADMIN,
+    ):
+        raise BusinessError(f"{aksi} hanya dapat dilakukan oleh Owner atau Admin.")
+
+
+def _wajib_admin(aksi: str) -> None:
+    """Alias lama; tindakan tulis operasional kini Owner + Admin."""
+    _wajib_operasional(aksi)
 
 
 # ---------------------------------------------------------------------------
@@ -263,6 +272,7 @@ def bootstrap() -> None:
 # Kamar
 # ---------------------------------------------------------------------------
 def create_kamar(nomor_kamar, tipe, harga_bulanan, fasilitas) -> str:
+    _wajib_operasional("Menambah kamar")
     nomor = _validasi_nomor_kamar(_normalisasi_nomor(nomor_kamar))
     tipe = (tipe or "").strip()
     if tipe not in ROOM_TYPES:
@@ -286,6 +296,7 @@ def create_kamar(nomor_kamar, tipe, harga_bulanan, fasilitas) -> str:
 
 
 def update_kamar(id_kamar, nomor_kamar, tipe, harga_bulanan, fasilitas) -> None:
+    _wajib_operasional("Mengubah kamar")
     nomor = _validasi_nomor_kamar(_normalisasi_nomor(nomor_kamar))
     tipe = (tipe or "").strip()
     if tipe not in ROOM_TYPES:
@@ -308,6 +319,7 @@ def update_kamar(id_kamar, nomor_kamar, tipe, harga_bulanan, fasilitas) -> None:
 
 
 def delete_kamar(id_kamar) -> None:
+    _wajib_operasional("Menghapus kamar")
     with db.connection() as conn:
         kamar = _pastikan_ada(conn, "kamar", "id_kamar", id_kamar, "Kamar")
         jumlah = conn.execute(
@@ -327,6 +339,7 @@ def delete_kamar(id_kamar) -> None:
 # Penghuni
 # ---------------------------------------------------------------------------
 def create_penghuni(nama, telepon, telepon_ortu, alamat) -> str:
+    _wajib_operasional("Menambah penghuni")
     nama = _teks_wajib(nama, "Nama penghuni", 80)
     telepon = _validasi_telepon(telepon, "Nomor telepon")
     telepon_ortu = _validasi_telepon(telepon_ortu, "Nomor telepon orang tua", wajib=False)
@@ -345,6 +358,7 @@ def create_penghuni(nama, telepon, telepon_ortu, alamat) -> str:
 
 
 def update_penghuni(id_penghuni, nama, telepon, telepon_ortu, alamat) -> None:
+    _wajib_operasional("Mengubah penghuni")
     nama = _teks_wajib(nama, "Nama penghuni", 80)
     telepon = _validasi_telepon(telepon, "Nomor telepon")
     telepon_ortu = _validasi_telepon(telepon_ortu, "Nomor telepon orang tua", wajib=False)
@@ -362,6 +376,7 @@ def update_penghuni(id_penghuni, nama, telepon, telepon_ortu, alamat) -> None:
 
 
 def delete_penghuni(id_penghuni) -> None:
+    _wajib_operasional("Menghapus penghuni")
     with db.connection() as conn:
         orang = _pastikan_ada(conn, "penghuni", "id_penghuni", id_penghuni, "Penghuni")
         jumlah = conn.execute(
@@ -401,6 +416,7 @@ def check_room_conflict(id_kamar: str, tanggal_mulai, tanggal_selesai,
 
 def create_sewa(id_penghuni, id_kamar, tanggal_mulai, tanggal_selesai, harga_bulanan,
                 durasi: int | None = None) -> str:
+    _wajib_operasional("Membuat sewa")
     start = parse_date(tanggal_mulai)
     end = parse_date(tanggal_selesai)
     if end <= start:
@@ -459,6 +475,7 @@ def create_sewa(id_penghuni, id_kamar, tanggal_mulai, tanggal_selesai, harga_bul
 
 def update_sewa(id_sewa, tanggal_mulai, tanggal_selesai, harga_bulanan,
                 durasi: int | None = None) -> None:
+    _wajib_operasional("Mengubah sewa")
     start = parse_date(tanggal_mulai)
     end = parse_date(tanggal_selesai)
     if end <= start:
@@ -531,6 +548,7 @@ def update_sewa(id_sewa, tanggal_mulai, tanggal_selesai, harga_bulanan,
 
 
 def end_sewa(id_sewa, tanggal_selesai=None) -> None:
+    _wajib_operasional("Mengakhiri sewa")
     akhir = parse_date(tanggal_selesai) if tanggal_selesai else date.today()
     with db.connection() as conn:
         sewa = _pastikan_ada(conn, "sewa", "id_sewa", id_sewa, "Sewa")
@@ -564,6 +582,7 @@ def end_sewa(id_sewa, tanggal_selesai=None) -> None:
 
 
 def delete_sewa(id_sewa) -> None:
+    _wajib_operasional("Menghapus sewa")
     with db.connection() as conn:
         sewa = _pastikan_ada(conn, "sewa", "id_sewa", id_sewa, "Sewa")
         jumlah = conn.execute(
@@ -583,6 +602,7 @@ def delete_sewa(id_sewa) -> None:
 # Pembayaran
 # ---------------------------------------------------------------------------
 def create_pembayaran(id_sewa, periode_bulan, periode_tahun, tanggal_bayar, nominal) -> str:
+    _wajib_operasional("Mencatat pembayaran")
     try:
         bulan = int(periode_bulan)
         tahun = int(periode_tahun)
@@ -645,6 +665,7 @@ def create_pembayaran(id_sewa, periode_bulan, periode_tahun, tanggal_bayar, nomi
 
 
 def cancel_pembayaran(id_pembayaran, alasan) -> None:
+    _wajib_operasional("Membatalkan pembayaran")
     """Batalkan pembayaran tanpa menghapus jejaknya (P10)."""
     alasan_teks = _teks_wajib(alasan, "Alasan pembatalan", 200)
     with db.connection() as conn:
@@ -825,7 +846,27 @@ def dashboard_metrics(bulan: int | None = None, tahun: int | None = None) -> dic
     for s in aktif:
         progres[s["id_sewa"]] = payment_progress(s["id_sewa"])
 
+    # Ringkasan keuangan menyeluruh (Owner) & pendaftaran akun (Admin).
+    total_diterima = sum(int(p["nominal"]) for p in pembayaran)
+    nilai_kontrak = sum(int(s["harga_bulanan"]) * int(s["durasi"]) for s in sewa)
+    try:
+        from . import auth as _auth
+
+        pending_registrations = _auth.pending_registrations()
+    except Exception:
+        pending_registrations = []
+    try:
+        from . import users as _users
+
+        pending_akun = _users.count_pending()
+    except Exception:
+        pending_akun = len(pending_registrations)
+
     return {
+        "total_diterima": total_diterima,
+        "nilai_kontrak": nilai_kontrak,
+        "pending_registrations": pending_registrations,
+        "pending_akun": pending_akun,
         "total_kamar": total_kamar,
         "tersedia": tersedia,
         "ditempati": ditempati,

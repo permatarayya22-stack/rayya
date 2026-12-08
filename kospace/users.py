@@ -1,7 +1,11 @@
-"""KOSPACE - Tabel pengguna.
+"""KOSPACE - Tabel pengguna (akun login).
 
-DATABASE_URL `postgresql://...` -> Supabase Postgres (produksi).
-DATABASE_URL `sqlite:///...`    -> SQLite lokal (mode preview).
+Mendukung dua backend:
+  DATABASE_URL `postgresql://...` -> Supabase Postgres (produksi)
+  DATABASE_URL `sqlite:///...`    -> SQLite lokal (mode preview)
+
+Tiga peran: Owner, Admin, Penghuni. Status akun: Aktif, Menunggu Verifikasi,
+Ditolak, Nonaktif.
 """
 
 from __future__ import annotations
@@ -19,35 +23,62 @@ from psycopg.rows import dict_row
 BASE_DIR = Path(__file__).resolve().parent.parent
 SQLITE_PREFIX = "sqlite:///"
 
+# Kolom yang dipakai aplikasi (dipakai juga saat migrasi).
+USER_COLUMNS = (
+    "id",
+    "nama",
+    "username",
+    "telepon",
+    "password_hash",
+    "role",
+    "penghuni_id",
+    "status_akun",
+    "harus_ganti_password",
+    "is_active",
+    "failed_attempts",
+    "locked_until",
+    "created_at",
+    "updated_at",
+    "last_login_at",
+)
+
 PG_SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
-    id              BIGSERIAL PRIMARY KEY,
-    username        TEXT NOT NULL,
-    password_hash   TEXT NOT NULL,
-    role            TEXT        NOT NULL DEFAULT 'pengelola',
-    penghuni_id     TEXT,
-    is_active       BOOLEAN     NOT NULL DEFAULT TRUE,
-    failed_attempts INTEGER     NOT NULL DEFAULT 0,
-    locked_until    TIMESTAMPTZ,
-    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
-    last_login_at   TIMESTAMPTZ
+    id                   BIGSERIAL PRIMARY KEY,
+    nama                 TEXT        NOT NULL DEFAULT '',
+    username             TEXT        NOT NULL,
+    telepon              TEXT,
+    password_hash        TEXT        NOT NULL,
+    role                 TEXT        NOT NULL DEFAULT 'penghuni',
+    penghuni_id          TEXT,
+    status_akun          TEXT        NOT NULL DEFAULT 'Menunggu Verifikasi',
+    harus_ganti_password BOOLEAN     NOT NULL DEFAULT FALSE,
+    is_active            BOOLEAN     NOT NULL DEFAULT TRUE,
+    failed_attempts      INTEGER     NOT NULL DEFAULT 0,
+    locked_until         TIMESTAMPTZ,
+    created_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_login_at        TIMESTAMPTZ
 )
 """
 
 SQLITE_SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
-    id              INTEGER PRIMARY KEY AUTOINCREMENT,
-    username        TEXT NOT NULL,
-    password_hash   TEXT NOT NULL,
-    role            TEXT NOT NULL DEFAULT 'pengelola',
-    penghuni_id     TEXT,
-    is_active       INTEGER NOT NULL DEFAULT 1,
-    failed_attempts INTEGER NOT NULL DEFAULT 0,
-    locked_until    TEXT,
-    created_at      TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    updated_at      TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    last_login_at   TEXT
+    id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+    nama                 TEXT NOT NULL DEFAULT '',
+    username             TEXT NOT NULL,
+    telepon              TEXT,
+    password_hash        TEXT NOT NULL,
+    role                 TEXT NOT NULL DEFAULT 'penghuni',
+    penghuni_id          TEXT,
+    status_akun          TEXT NOT NULL DEFAULT 'Menunggu Verifikasi',
+    harus_ganti_password INTEGER NOT NULL DEFAULT 0,
+    is_active            INTEGER NOT NULL DEFAULT 1,
+    failed_attempts      INTEGER NOT NULL DEFAULT 0,
+    locked_until         TEXT,
+    created_at           TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at           TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    last_login_at        TEXT
 )
 """
 
@@ -58,14 +89,21 @@ USERNAME_INDEX = (
 
 
 def database_url() -> str | None:
-    """Ambil DATABASE_URL dari Streamlit secrets atau environment variable."""
+    """Ambil DATABASE_URL.
+
+    Urutan prioritas: environment variable lebih dulu (memudahkan pengujian
+    lokal dan override sementara), lalu Streamlit secrets (produksi/cloud).
+    """
+    env = (os.environ.get("DATABASE_URL") or "").strip()
+    if env:
+        return env
     url = None
     try:
         if "DATABASE_URL" in st.secrets:
             url = st.secrets["DATABASE_URL"]
     except Exception:
         url = None
-    return (url or os.environ.get("DATABASE_URL") or "").strip() or None
+    return (str(url).strip() if url else "") or None
 
 
 def is_sqlite() -> bool:
@@ -116,11 +154,14 @@ def _all(conn, statement: str, params: tuple = ()) -> list[dict]:
     return [dict(row) for row in rows] if is_sqlite() else rows
 
 
+# ---------------------------------------------------------------------------
+# Skema & migrasi
+# ---------------------------------------------------------------------------
 def ensure_schema() -> None:
     with connection() as conn:
         conn.execute(SQLITE_SCHEMA if is_sqlite() else PG_SCHEMA)
-        conn.execute(USERNAME_INDEX)
         _migrate_schema(conn)
+        conn.execute(USERNAME_INDEX)
 
 
 def _columns(conn) -> set[str]:
@@ -132,21 +173,85 @@ def _columns(conn) -> set[str]:
     return {row["column_name"] for row in rows}
 
 
+def _bool_default(conn, sqlite_value: str, pg_value: str) -> str:
+    return sqlite_value if is_sqlite() else pg_value
+
+
 def _migrate_schema(conn) -> None:
-    """Skema lama memakai is_admin; pindahkan ke role + penghuni_id."""
+    """Skema lama (is_admin / role 'pengelola') dimigrasikan tanpa menghapus akun.
+
+    Tahapan:
+    1. Tambah kolom baru bila belum ada.
+    2. Salin is_admin -> role lama (bila kolom is_admin masih ada).
+    3. Samakan nilai role lama menjadi tiga peran: owner, admin, penghuni.
+    4. Isi status_akun & harus_ganti_password untuk baris lama.
+    """
     cols = _columns(conn)
-    if "role" not in cols:
-        conn.execute(
-            "ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'pengelola'"
-        )
-        if "is_admin" in cols:
-            conn.execute(
-                "UPDATE users SET role = CASE WHEN is_admin THEN 'admin' ELSE 'pengelola' END"
-            )
-    if "penghuni_id" not in cols:
-        conn.execute("ALTER TABLE users ADD COLUMN penghuni_id TEXT")
+    old_cols = set(cols)
+
+    def tambah(nama: str, definisi: str) -> None:
+        nonlocal cols
+        if nama not in cols:
+            conn.execute(f"ALTER TABLE users ADD COLUMN {nama} {definisi}")
+            cols.add(nama)
+
+    tambah("nama", "TEXT NOT NULL DEFAULT ''")
+    tambah("telepon", "TEXT")
+    tambah("role", "TEXT NOT NULL DEFAULT 'penghuni'")
+    tambah("penghuni_id", "TEXT")
+    tambah(
+        "status_akun",
+        "TEXT NOT NULL DEFAULT 'Menunggu Verifikasi'",
+    )
+    tambah(
+        "harus_ganti_password",
+        _bool_default(conn, "INTEGER NOT NULL DEFAULT 0", "BOOLEAN NOT NULL DEFAULT FALSE"),
+    )
+
     if "is_admin" in cols:
+        conn.execute(
+            "UPDATE users SET role = CASE WHEN is_admin THEN 'admin' ELSE 'penghuni' END"
+        )
         conn.execute("ALTER TABLE users DROP COLUMN is_admin")
+
+    # Role lama -> tiga peran.
+    conn.execute("UPDATE users SET role = 'owner' WHERE lower(role) = 'pemilik'")
+    conn.execute(
+        "UPDATE users SET role = 'penghuni' "
+        "WHERE lower(role) NOT IN ('owner', 'admin', 'penghuni')"
+    )
+
+    # Penghuni wajib terhubung ke data penghuni; akun lama tanpa tautan
+    # dinonaktifkan agar tidak melihat data kosong yang membingungkan.
+    # Penting: normalisasi ini HANYA dijalankan saat migrasi pertama
+    # (kolom status_akun baru dibuat). Bila dijalankan setiap start, akun
+    # pendaftar baru (Menunggu Verifikasi, belum tertaut) akan ikut
+    # berubah menjadi Nonaktif dan tidak bisa diverifikasi.
+    if "status_akun" not in old_cols:
+        conn.execute(
+            "UPDATE users SET status_akun = 'Aktif' "
+            "WHERE status_akun IS NULL OR trim(status_akun) = ''"
+        )
+        conn.execute(
+            "UPDATE users SET status_akun = 'Nonaktif' "
+            "WHERE role = 'penghuni' AND (penghuni_id IS NULL OR penghuni_id = '')"
+        )
+    if is_sqlite():
+        conn.execute(
+            "UPDATE users SET status_akun = "
+            "CASE WHEN is_active = 1 THEN 'Aktif' ELSE 'Nonaktif' END "
+            "WHERE status_akun NOT IN ('Aktif', 'Menunggu Verifikasi', 'Ditolak', 'Nonaktif')"
+        )
+    else:
+        conn.execute(
+            "UPDATE users SET status_akun = "
+            "CASE WHEN is_active THEN 'Aktif' ELSE 'Nonaktif' END "
+            "WHERE status_akun NOT IN ('Aktif', 'Menunggu Verifikasi', 'Ditolak', 'Nonaktif')"
+        )
+    if "harus_ganti_password" not in old_cols:
+        conn.execute(
+            "UPDATE users SET harus_ganti_password = %s" % (0 if is_sqlite() else "FALSE")
+        )
 
 
 def count_users() -> int:
@@ -155,6 +260,17 @@ def count_users() -> int:
         return int(row["jumlah"])
 
 
+def count_role(role: str) -> int:
+    with connection() as conn:
+        row = conn.execute(
+            _sql("SELECT COUNT(*) AS jumlah FROM users WHERE role = %s"), (role,)
+        ).fetchone()
+        return int(row["jumlah"])
+
+
+# ---------------------------------------------------------------------------
+# Baca
+# ---------------------------------------------------------------------------
 def find_by_username(username: str) -> dict | None:
     with connection() as conn:
         return _one(
@@ -164,84 +280,143 @@ def find_by_username(username: str) -> dict | None:
         )
 
 
-def list_users() -> list[dict]:
+def get_user(user_id) -> dict | None:
     with connection() as conn:
-        return _all(
-            conn,
-            """
-            SELECT id, username, role, penghuni_id, is_active, created_at, last_login_at
-              FROM users
-             ORDER BY username
-            """,
-        )
+        return _one(conn, "SELECT * FROM users WHERE id = %s", (user_id,))
 
 
+def list_users(role: str | None = None, status: str | None = None) -> list[dict]:
+    kueri = (
+        "SELECT id, nama, username, telepon, role, penghuni_id, status_akun, "
+        "       harus_ganti_password, is_active, created_at, last_login_at "
+        "  FROM users"
+    )
+    kondisi, params = [], []
+    if role:
+        kondisi.append("role = %s")
+        params.append(role)
+    if status:
+        kondisi.append("status_akun = %s")
+        params.append(status)
+    if kondisi:
+        kueri += " WHERE " + " AND ".join(kondisi)
+    kueri += " ORDER BY CASE role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, username"
+    with connection() as conn:
+        return _all(conn, kueri, tuple(params))
+
+
+def count_pending() -> int:
+    with connection() as conn:
+        row = conn.execute(
+            _sql("SELECT COUNT(*) AS jumlah FROM users WHERE status_akun = %s"),
+            ("Menunggu Verifikasi",),
+        ).fetchone()
+        return int(row["jumlah"])
+
+
+def username_exists(username: str) -> bool:
+    return find_by_username(username) is not None
+
+
+# ---------------------------------------------------------------------------
+# Tulis
+# ---------------------------------------------------------------------------
 def insert_user(
-    username: str, password_hash: str, role: str, penghuni_id: str | None = None
+    username: str,
+    password_hash: str,
+    role: str,
+    penghuni_id: str | None = None,
+    nama: str = "",
+    telepon: str | None = None,
+    status_akun: str = "Aktif",
+    harus_ganti_password: bool = False,
 ) -> dict:
+    aktif = 1 if status_akun == "Aktif" else 0
+    ganti = 1 if harus_ganti_password else 0
+    params = (
+        nama,
+        username,
+        telepon,
+        password_hash,
+        role,
+        penghuni_id,
+        status_akun,
+        ganti if is_sqlite() else bool(harus_ganti_password),
+        aktif if is_sqlite() else bool(aktif),
+    )
+    kolom = (
+        "INSERT INTO users (nama, username, telepon, password_hash, role, penghuni_id, "
+        "status_akun, harus_ganti_password, is_active) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)"
+    )
     with connection() as conn:
         if is_sqlite():
-            conn.execute(
-                _sql(
-                    "INSERT INTO users (username, password_hash, role, penghuni_id) "
-                    "VALUES (%s, %s, %s, %s)"
-                ),
-                (username, password_hash, role, penghuni_id),
-            )
+            conn.execute(_sql(kolom), params)
             return _one(
                 conn,
-                "SELECT id, username FROM users WHERE lower(username) = lower(%s)",
+                "SELECT * FROM users WHERE lower(username) = lower(%s)",
                 (username,),
             )
-        return conn.execute(
-            """
-            INSERT INTO users (username, password_hash, role, penghuni_id)
-            VALUES (%s, %s, %s, %s)
-            RETURNING id, username
-            """,
-            (username, password_hash, role, penghuni_id),
-        ).fetchone()
+        return conn.execute(_sql(kolom) + " RETURNING *", params).fetchone()
 
 
-def set_password_hash(user_id: int, password_hash: str) -> None:
+def set_password_hash(user_id, password_hash: str, harus_ganti: bool | None = None) -> None:
+    nilai = "" if harus_ganti is None else ", harus_ganti_password = %s"
+    params: list = [password_hash]
+    if harus_ganti is not None:
+        params.append(1 if (is_sqlite() and harus_ganti) else harus_ganti)
+    params.append(user_id)
     with connection() as conn:
         conn.execute(
             _sql(
-                """
-                UPDATE users
-                   SET password_hash = %s,
-                       failed_attempts = 0,
-                       locked_until = NULL,
-                       updated_at = CURRENT_TIMESTAMP
-                 WHERE id = %s
-                """
+                "UPDATE users SET password_hash = %s, failed_attempts = 0, "
+                "locked_until = NULL, updated_at = CURRENT_TIMESTAMP"
+                + nilai
+                + " WHERE id = %s"
             ),
-            (password_hash, user_id),
+            tuple(params),
         )
 
 
-def set_active(user_id: int, active: bool) -> None:
+def set_status(user_id, status_akun: str) -> None:
+    aktif = 1 if status_akun == "Aktif" else 0
     with connection() as conn:
         conn.execute(
             _sql(
-                "UPDATE users SET is_active = %s, updated_at = CURRENT_TIMESTAMP WHERE id = %s"
-            ),
-            (int(active) if is_sqlite() else active, user_id),
-        )
-
-
-def set_access(user_id: int, role: str, penghuni_id: str | None = None) -> None:
-    with connection() as conn:
-        conn.execute(
-            _sql(
-                "UPDATE users SET role = %s, penghuni_id = %s, "
+                "UPDATE users SET status_akun = %s, is_active = %s, "
                 "updated_at = CURRENT_TIMESTAMP WHERE id = %s"
             ),
-            (role, penghuni_id, user_id),
+            (status_akun, aktif if is_sqlite() else bool(aktif), user_id),
         )
 
 
-def record_login_success(user_id: int) -> None:
+def set_active(user_id, active: bool) -> None:
+    set_status(user_id, "Aktif" if active else "Nonaktif")
+
+
+def set_profile(user_id, nama: str, telepon: str | None) -> None:
+    with connection() as conn:
+        conn.execute(
+            _sql(
+                "UPDATE users SET nama = %s, telepon = %s, updated_at = CURRENT_TIMESTAMP "
+                "WHERE id = %s"
+            ),
+            (nama, telepon, user_id),
+        )
+
+
+def link_penghuni(user_id, penghuni_id: str | None) -> None:
+    with connection() as conn:
+        conn.execute(
+            _sql(
+                "UPDATE users SET penghuni_id = %s, updated_at = CURRENT_TIMESTAMP "
+                "WHERE id = %s"
+            ),
+            (penghuni_id, user_id),
+        )
+
+
+def record_login_success(user_id) -> None:
     with connection() as conn:
         conn.execute(
             _sql(
@@ -258,7 +433,7 @@ def record_login_success(user_id: int) -> None:
         )
 
 
-def record_login_failure(user_id: int, maks_percobaan: int, menit_kunci: int) -> None:
+def record_login_failure(user_id, maks_percobaan: int, menit_kunci: int) -> None:
     with connection() as conn:
         if is_sqlite():
             kunci_sampai = (

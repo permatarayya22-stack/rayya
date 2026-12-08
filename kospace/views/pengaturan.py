@@ -1,4 +1,4 @@
-"""Halaman Pengaturan, ekspor data, dan dokumentasi aturan."""
+"""Halaman Pengaturan, pengelolaan akun, ekspor data, dan dokumentasi aturan."""
 
 import io
 import zipfile
@@ -28,6 +28,14 @@ def _fmt_auth_time(value) -> str:
     if waktu.tzinfo is None:
         waktu = waktu.replace(tzinfo=timezone.utc)
     return waktu.astimezone().strftime("%d-%m-%Y %H:%M")
+
+
+_STATUS_BADGE = {
+    auth.STATUS_AKTIF: "🟢 Aktif",
+    auth.STATUS_MENUNGGU: "🟡 Menunggu Verifikasi",
+    auth.STATUS_DITOLAK: "🔴 Ditolak",
+    auth.STATUS_NONAKTIF: "⚪ Nonaktif",
+}
 
 
 def _zip_semua() -> bytes:
@@ -87,69 +95,190 @@ def _zip_semua() -> bytes:
     return buffer.getvalue()
 
 
-def _render_users(admin: dict) -> None:
-    ui.section("Akun pengguna", "Kelola akses masuk ke KOSPACE")
-    sumber = (
-        "SQLite lokal (mode preview)"
-        if auth.is_local_preview()
-        else "Supabase Postgres"
-    )
+# ---------------------------------------------------------------------------
+# Akun Admin (khusus Owner)
+# ---------------------------------------------------------------------------
+def render_akun_admin() -> None:
+    auth.require_owner("Halaman Akun Admin")
+    ui.page_header("👥", "Akun Admin", "Hanya Owner yang dapat membuat dan mengelola akun Admin")
+    ui.show_flash()
+
     st.caption(
-        f"Akun tersimpan di {sumber}. Password di-hash dengan Argon2id dan "
-        f"minimal {auth.MIN_PASSWORD} karakter."
+        f"Password di-hash Argon2id (minimal {auth.MIN_PASSWORD} karakter). Password asli "
+        "tidak pernah ditampilkan. Akun Admin baru wajib mengganti password saat login pertama."
     )
-    if auth.signup_enabled():
-        st.caption(
-            "Pendaftaran mandiri **aktif** — bagikan kode undangan (SIGNUP_CODE) "
-            "hanya kepada pengelola yang berhak. Akun hasil pendaftaran berperan Pengelola."
+
+    try:
+        admins = auth.users.list_users(role=auth.ROLE_ADMIN)
+    except Exception:
+        st.error("Tidak bisa memuat daftar Admin. Periksa koneksi database.")
+        return
+
+    c1, c2, c3 = st.columns(3)
+    with c1:
+        ui.stat_card("Total Admin", str(len(admins)), "Akun berperan Admin", "👥", "indigo")
+    with c2:
+        ui.stat_card(
+            "Admin aktif", str(sum(1 for a in admins if a.get("status_akun") == auth.STATUS_AKTIF)),
+            "Dapat masuk ke dashboard", "✅", "green",
         )
-    else:
-        st.caption(
-            "Pendaftaran mandiri **nonaktif** — isi SIGNUP_CODE di Secrets "
-            "untuk mengaktifkan halaman Daftar."
+    with c3:
+        ui.stat_card(
+            "Nonaktif", str(sum(1 for a in admins if a.get("status_akun") == auth.STATUS_NONAKTIF)),
+            "Akses dicabut", "⚪", "slate",
         )
 
-    with st.expander("Tambah pengguna baru"):
-        label_peran = st.selectbox(
-            "Peran", list(auth.ROLES.values()), index=1, key="user_add_role"
-        )
-        peran_baru = next(k for k, v in auth.ROLES.items() if v == label_peran)
-        penghuni_terpilih = None
-        if peran_baru == "penghuni":
-            daftar_penghuni = db.list_penghuni()
-            if not daftar_penghuni:
-                st.info("Belum ada data penghuni. Tambahkan lewat menu Penghuni terlebih dahulu.")
-            else:
-                label_penghuni = {
-                    f"{p['nama']} · {p.get('kamar_aktif') or 'tanpa kamar'} · {p['id_penghuni']}": p[
-                        "id_penghuni"
-                    ]
-                    for p in daftar_penghuni
-                }
-                pilihan_penghuni = st.selectbox(
-                    "Data penghuni", list(label_penghuni), key="user_add_penghuni"
+    st.write("")
+    ui.section("Daftar Admin", "Data akun Admin yang terdaftar")
+    st.dataframe(
+        [
+            {
+                "Nama": a.get("nama") or "—",
+                "Username": a["username"],
+                "Telepon": a.get("telepon") or "—",
+                "Status": _STATUS_BADGE.get(a.get("status_akun"), a.get("status_akun")),
+                "Wajib ganti password": "Ya" if a.get("harus_ganti_password") else "Tidak",
+                "Login terakhir": _fmt_auth_time(a.get("last_login_at")),
+            }
+            for a in admins
+        ],
+        hide_index=True,
+        width="stretch",
+    )
+
+    st.write("")
+    tab_tambah, tab_ubah = st.tabs(["➕ Tambah Admin", "✏️ Ubah / Reset"])
+
+    with tab_tambah:
+        with st.form("form_tambah_admin", clear_on_submit=True):
+            k1, k2 = st.columns(2)
+            with k1:
+                nama = st.text_input("Nama lengkap", placeholder="mis. Aurel")
+                username = st.text_input(
+                    "Username", placeholder="mis. admin.aurel",
+                    help="3-50 karakter, huruf kecil/angka/titik/garis bawah.",
                 )
-                penghuni_terpilih = label_penghuni[pilihan_penghuni]
-        with st.form("form_user_add", clear_on_submit=True):
-            kiri, tengah = st.columns(2)
-            with kiri:
-                username = st.text_input("Username")
-            with tengah:
-                password = st.text_input("Password awal", type="password")
-            simpan = st.form_submit_button("Buat akun", type="primary")
+            with k2:
+                telepon = st.text_input("Nomor telepon (opsional)")
+                password = st.text_input(
+                    "Password awal", type="password",
+                    help=f"Minimal {auth.MIN_PASSWORD} karakter. Wajib diganti saat login pertama.",
+                )
+            simpan = st.form_submit_button("Buat akun Admin", type="primary")
         if simpan:
             try:
-                auth.create_user(username, password, peran_baru, penghuni_terpilih)
+                uname = auth.create_admin(nama, username, password, telepon)
             except auth.AuthError as exc:
                 st.error(str(exc))
             except Exception:
-                st.error("Gagal membuat akun. Periksa koneksi database.")
+                st.error("Gagal membuat akun Admin. Periksa koneksi database.")
             else:
-                ui.flash("success", f"Akun {label_peran} berhasil dibuat.")
+                ui.flash(
+                    "success",
+                    f"Akun Admin {uname} dibuat. Sampaikan password awal secara pribadi — "
+                    "pengguna wajib menggantinya saat login pertama.",
+                )
                 st.rerun()
 
+    with tab_ubah:
+        if not admins:
+            st.caption("Belum ada akun Admin.")
+        else:
+            label = {f"{a.get('nama') or a['username']} · @{a['username']}": a for a in admins}
+            pilih = st.selectbox("Pilih Admin", list(label), key="admin_edit_target")
+            akun = label[pilih]
+
+            with st.container(border=True):
+                st.markdown("**Informasi akun**")
+                with st.form("form_edit_admin"):
+                    nama_baru = st.text_input("Nama lengkap", value=akun.get("nama") or "")
+                    telp_baru = st.text_input("Nomor telepon", value=akun.get("telepon") or "")
+                    simpan = st.form_submit_button("Simpan perubahan")
+                if simpan:
+                    try:
+                        auth.update_user_profile(akun["id"], nama_baru, telp_baru)
+                    except auth.AuthError as exc:
+                        st.error(str(exc))
+                    except Exception:
+                        st.error("Gagal menyimpan perubahan.")
+                    else:
+                        ui.flash("success", f"Data akun {akun['username']} diperbarui.")
+                        st.rerun()
+
+            k1, k2 = st.columns(2)
+            with k1:
+                with st.container(border=True):
+                    st.markdown("**Status akun**")
+                    aktif = akun.get("status_akun") == auth.STATUS_AKTIF
+                    label_tombol = "Nonaktifkan akun" if aktif else "Aktifkan akun"
+                    if st.button(label_tombol, key="btn_admin_status"):
+                        try:
+                            auth.set_account_status(akun["id"], not aktif)
+                        except auth.AuthError as exc:
+                            st.error(str(exc))
+                        except Exception:
+                            st.error("Gagal mengubah status akun.")
+                        else:
+                            ui.flash("success", f"Status akun {akun['username']} diperbarui.")
+                            st.rerun()
+            with k2:
+                with st.container(border=True):
+                    st.markdown("**Reset password**")
+                    sandi = st.text_input(
+                        "Password sementara", type="password", key="admin_reset_pw",
+                        help="Wajib diganti Admin saat login berikutnya.",
+                    )
+                    if st.button("Simpan password sementara", key="btn_admin_reset"):
+                        try:
+                            auth.reset_password(akun["id"], sandi)
+                        except auth.AuthError as exc:
+                            st.error(str(exc))
+                        except Exception:
+                            st.error("Gagal menyimpan password baru.")
+                        else:
+                            ui.flash(
+                                "success",
+                                f"Password {akun['username']} direset. Admin wajib menggantinya "
+                                "saat login berikutnya.",
+                            )
+                            st.rerun()
+
+    st.write("")
+    with st.expander("🔁 Akun awal Owner & Admin"):
+        st.caption(
+            "Membuat ulang akun awal (jika terhapus) atau mengembalikan password awalnya. "
+            "Semua akun yang diproses wajib mengganti password saat login berikutnya."
+        )
+        st.dataframe(
+            [
+                {"Nama": nama, "Username": u, "Peran": auth.role_label(role)}
+                for nama, u, _sandi, role in auth.SEED_ACCOUNTS
+            ],
+            hide_index=True,
+            width="stretch",
+        )
+        if st.button("Siapkan ulang akun awal", key="btn_seed_awal"):
+            try:
+                hasil = auth.reset_initial_accounts()
+            except Exception:
+                st.error("Gagal menyiapkan akun awal. Periksa koneksi database.")
+            else:
+                ui.flash("success", "Akun awal disiapkan: " + ", ".join(hasil))
+                st.rerun()
+
+
+# ---------------------------------------------------------------------------
+# Akun pengguna (semua akun) - ringkasan & aksi sesuai peran
+# ---------------------------------------------------------------------------
+def _render_users(aktor: dict) -> None:
+    ui.section("Akun pengguna", "Ringkasan akun sesuai kewenangan Anda")
+    sumber = "SQLite lokal (mode preview)" if auth.is_local_preview() else "Supabase Postgres"
+    st.caption(
+        f"Akun tersimpan di {sumber}. Password di-hash Argon2id dan minimal "
+        f"{auth.MIN_PASSWORD} karakter."
+    )
     try:
-        rows = auth.list_users()
+        rows = auth.users.list_users()
     except Exception:
         st.error("Tidak bisa memuat daftar pengguna. Periksa koneksi database.")
         return
@@ -158,105 +287,118 @@ def _render_users(admin: dict) -> None:
     st.dataframe(
         [
             {
-                "Username": row["username"],
-                "Peran": auth.role_label(row.get("role")),
+                "Nama": r.get("nama") or "—",
+                "Username": r["username"],
+                "Peran": auth.role_label(r.get("role")),
                 "Data penghuni": (
-                    nama_penghuni.get(row.get("penghuni_id"), row.get("penghuni_id") or "—")
-                    if row.get("penghuni_id")
+                    nama_penghuni.get(r.get("penghuni_id"), r.get("penghuni_id") or "—")
+                    if r.get("penghuni_id")
                     else "—"
                 ),
-                "Status": "Aktif" if row["is_active"] else "Nonaktif",
-                "Dibuat": _fmt_auth_time(row["created_at"]),
-                "Login terakhir": _fmt_auth_time(row["last_login_at"]),
+                "Status": _STATUS_BADGE.get(r.get("status_akun"), r.get("status_akun")),
+                "Dibuat": _fmt_auth_time(r.get("created_at")),
+                "Login terakhir": _fmt_auth_time(r.get("last_login_at")),
             }
-            for row in rows
+            for r in rows
         ],
         hide_index=True,
         width="stretch",
     )
 
-    with st.expander("Akun demo"):
-        st.caption(
-            "Buat atau segarkan tiga akun demo di database akun yang sedang dipakai "
-            "(SQLite lokal maupun Supabase). Password akun demo akan direset ke nilai "
-            "di bawah dan akun diaktifkan kembali."
-        )
-        st.dataframe(
-            [
-                {
-                    "Username": username,
-                    "Peran": auth.role_label(role),
-                    "Password": password,
-                    "Data penghuni": nama_penghuni or "—",
-                }
-                for username, password, role, nama_penghuni in auth.DEMO_USERS
-            ],
-            hide_index=True,
-            width="stretch",
-        )
-        if st.button("Buat / segarkan akun demo", key="btn_seed_demo"):
-            try:
-                siap = auth.seed_demo_users()
-            except auth.AuthError as exc:
-                st.error(str(exc))
-            except Exception:
-                st.error("Gagal membuat akun demo. Periksa koneksi database.")
-            else:
-                if not siap:
-                    st.warning(
-                        "Belum ada data penghuni contoh, jadi akun demo tidak dibuat. "
-                        "Muat data contoh lewat tab Database terlebih dahulu."
-                    )
-                else:
-                    ui.flash("success", "Akun demo siap: " + ", ".join(siap))
-                    st.rerun()
+    # Reset password sesuai kewenangan.
+    if auth.is_owner():
+        boleh = [r for r in rows if auth.normalize_role(r.get("role")) in (auth.ROLE_ADMIN, auth.ROLE_PENGHUNI)]
+        catatan = "Owner dapat mereset password Admin dan Penghuni."
+    elif auth.is_admin():
+        boleh = [r for r in rows if auth.normalize_role(r.get("role")) == auth.ROLE_PENGHUNI]
+        catatan = "Admin hanya dapat mereset password Penghuni."
+    else:
+        boleh = []
+        catatan = ""
 
     kiri, kanan = st.columns(2)
-
     with kiri:
         with st.container(border=True):
             st.markdown("**Reset password**")
-            target = st.selectbox(
-                "Akun", [row["username"] for row in rows], key="user_reset_target"
-            )
-            sandi_baru = st.text_input(
-                "Password baru", type="password", key="user_reset_password"
-            )
-            if st.button("Simpan password baru", key="btn_user_reset"):
-                try:
-                    auth.reset_password(target, sandi_baru)
-                except auth.AuthError as exc:
-                    st.error(str(exc))
-                except Exception:
-                    st.error("Gagal menyimpan password baru. Periksa koneksi database.")
-                else:
-                    ui.flash("success", f"Password {target} berhasil diperbarui.")
-                    st.rerun()
+            st.caption(catatan)
+            if not boleh:
+                st.caption("Tidak ada akun yang dapat Anda reset.")
+            else:
+                opsi = {f"{r['username']} · {auth.role_label(r.get('role'))}": r for r in boleh}
+                pilih = st.selectbox("Akun", list(opsi), key="user_reset_target")
+                sandi_baru = st.text_input("Password sementara", type="password", key="user_reset_password")
+                if st.button("Simpan password baru", key="btn_user_reset"):
+                    try:
+                        auth.reset_password(opsi[pilih]["id"], sandi_baru)
+                    except auth.AuthError as exc:
+                        st.error(str(exc))
+                    except Exception:
+                        st.error("Gagal menyimpan password baru.")
+                    else:
+                        ui.flash(
+                            "success",
+                            f"Password {opsi[pilih]['username']} direset. Pengguna wajib "
+                            "menggantinya saat login berikutnya.",
+                        )
+                        st.rerun()
 
     with kanan:
         with st.container(border=True):
             st.markdown("**Aktif / nonaktifkan akun**")
-            st.caption("Akun yang sedang dipakai tidak bisa diubah dari sini.")
-            lain = [row for row in rows if row["username"] != admin.get("username")]
-            if not lain:
-                st.caption("Belum ada akun lain.")
-            else:
-                pilihan = st.selectbox(
-                    "Akun", [row["username"] for row in lain], key="user_active_target"
+            if not auth.is_owner():
+                st.caption(
+                    "Menonaktifkan akun Admin hanya dapat dilakukan Owner. Admin dapat "
+                    "memverifikasi pendaftaran di menu **Verifikasi Penghuni**."
                 )
-                data = next(row for row in lain if row["username"] == pilihan)
-                label = "Nonaktifkan akun" if data["is_active"] else "Aktifkan akun"
-                if st.button(label, key="btn_user_active"):
-                    try:
-                        auth.set_user_active(data["id"], not data["is_active"])
-                    except Exception:
-                        st.error("Gagal mengubah status akun. Periksa koneksi database.")
-                    else:
-                        ui.flash("success", f"Status akun {pilihan} diperbarui.")
-                        st.rerun()
+            else:
+                lain = [
+                    r for r in rows
+                    if auth.normalize_role(r.get("role")) in (auth.ROLE_ADMIN, auth.ROLE_PENGHUNI)
+                ]
+                if not lain:
+                    st.caption("Belum ada akun lain.")
+                else:
+                    opsi = {f"{r['username']} · {auth.role_label(r.get('role'))}": r for r in lain}
+                    pilih = st.selectbox("Akun", list(opsi), key="user_active_target")
+                    data = opsi[pilih]
+                    aktif = data.get("status_akun") == auth.STATUS_AKTIF
+                    if st.button("Nonaktifkan akun" if aktif else "Aktifkan akun", key="btn_user_active"):
+                        try:
+                            auth.set_account_status(data["id"], not aktif)
+                        except auth.AuthError as exc:
+                            st.error(str(exc))
+                        except Exception:
+                            st.error("Gagal mengubah status akun.")
+                        else:
+                            ui.flash("success", f"Status akun {data['username']} diperbarui.")
+                            st.rerun()
+
+    # Profil sendiri
+    with st.container(border=True):
+        st.markdown("**Profil saya**")
+        me = auth.users.get_user(aktor.get("id")) or {}
+        with st.form("form_profil_sendiri"):
+            nama = st.text_input("Nama tampilan", value=me.get("nama") or "")
+            telp = st.text_input("Nomor telepon", value=me.get("telepon") or "")
+            st.caption(f"Username: `{me.get('username')}`")
+            simpan = st.form_submit_button("Simpan profil")
+        if simpan:
+            try:
+                auth.update_own_profile(nama, telp)
+            except auth.AuthError as exc:
+                st.error(str(exc))
+            except Exception:
+                st.error("Gagal menyimpan profil.")
+            else:
+                ui.flash("success", "Profil diperbarui.")
+                st.rerun()
 
 
+# ---------------------------------------------------------------------------
+# Halaman
+# ---------------------------------------------------------------------------
 def render() -> None:
+    auth.require_operational("Halaman pengaturan")
     info = db.database_info()
     user = auth.current_user() or {}
     ui.page_header("⚙️", "Pengaturan", "Database, ekspor data, dan aturan bisnis KOSPACE")
@@ -287,9 +429,7 @@ def render() -> None:
         ui.stat_card("Pembayaran", str(info["pembayaran"]), "Baris pada tabel pembayaran", "💳", "green")
 
     st.write("")
-    labels = ["🗄️ Database", "⬇️ Ekspor data", "📖 Aturan bisnis"]
-    if auth.is_admin():
-        labels.append("👥 Pengguna")
+    labels = ["🗄️ Database", "⬇️ Ekspor data", "📖 Aturan bisnis", "👥 Pengguna"]
     labels.append("ℹ️ Tentang")
     tabs = dict(zip(labels, ui.tabbed("Pengaturan", labels)))
 
@@ -298,9 +438,12 @@ def render() -> None:
     # ------------------------------------------------------------------
     with tabs["🗄️ Database"]:
         ui.section("Pemeliharaan database", "Semua tindakan di bawah bersifat permanen")
-        boleh_pemeliharaan = auth.is_admin()
+        boleh_pemeliharaan = auth.is_owner()
         if not boleh_pemeliharaan:
-            st.caption("Tindakan pemeliharaan database hanya dapat dijalankan oleh admin.")
+            st.caption(
+                "Tindakan pemeliharaan database (reset/muat ulang data) hanya dapat "
+                "dijalankan oleh Owner."
+            )
         kiri, kanan = st.columns(2)
 
         with kiri:
@@ -372,13 +515,14 @@ def render() -> None:
                     st.rerun()
 
         st.write("")
-        ui.section("Struktur tabel", "Empat entitas utama sesuai dokumen KOSPACE")
+        ui.section("Struktur tabel", "Empat entitas utama + tabel pengguna")
         st.dataframe(
             [
                 {"Tabel": "kamar", "Primary Key": "id_kamar", "Atribut": "nomor_kamar, tipe, harga_bulanan, fasilitas, status"},
                 {"Tabel": "penghuni", "Primary Key": "id_penghuni", "Atribut": "nama, telepon, telepon_ortu, alamat"},
                 {"Tabel": "sewa", "Primary Key": "id_sewa", "Atribut": "id_penghuni (FK), id_kamar (FK), tanggal_mulai, tanggal_selesai, durasi, harga_bulanan, status_sewa"},
                 {"Tabel": "pembayaran", "Primary Key": "id_pembayaran", "Atribut": "id_sewa (FK), periode_bulan, periode_tahun, tanggal_bayar, nominal, status_pembayaran"},
+                {"Tabel": "users", "Primary Key": "id", "Atribut": "nama, username, telepon, password_hash, role (Owner/Admin/Penghuni), penghuni_id (FK, opsional), status_akun, harus_ganti_password, created_at, last_login_at"},
             ],
             hide_index=True,
             width="stretch",
@@ -492,66 +636,71 @@ def render() -> None:
     # ------------------------------------------------------------------
     with tabs["📖 Aturan bisnis"]:
         ui.section("Aturan bisnis KOSPACE", "Rujukan lengkap perilaku sistem")
-        with st.expander("🔑 B01 — Nomor kamar unik", expanded=True):
+        with st.expander("👑 Tiga peran & hak akses", expanded=True):
+            st.markdown(
+                "- **Owner** — akses penuh: seluruh dashboard, data kamar/penghuni/sewa/pembayaran, "
+                "laporan keuangan, membuat & menonaktifkan akun Admin, reset password Admin/Penghuni, "
+                "verifikasi pendaftaran, dan pemeliharaan database.\n"
+                "- **Admin** — operasional: dashboard admin, kamar, penghuni, sewa, pembayaran, "
+                "riwayat operasional, verifikasi pendaftaran, reset password Penghuni. "
+                "Tidak dapat membuat/mengubah akun Owner maupun Admin lain.\n"
+                "- **Penghuni** — hanya dashboard/portal pribadi: kamar yang dihuni, masa sewa, "
+                "status & riwayat pembayaran sendiri, serta profil dan password sendiri."
+            )
+        with st.expander("🔑 Username & password"):
+            st.markdown(
+                "- Username **unik** (tidak peka huruf besar/kecil), 3-50 karakter, "
+                "boleh huruf, angka, **titik (.)**, garis bawah, dan strip.\n"
+                "- Password minimal **12 karakter**, disimpan sebagai hash **Argon2id**.\n"
+                "- Password asli tidak pernah ditampilkan di halaman pengelolaan akun.\n"
+                "- Akun awal Owner/Admin wajib mengganti password pada login pertama."
+            )
+        with st.expander("🛡️ Verifikasi pendaftaran Penghuni"):
+            st.markdown(
+                "- Halaman Daftar hanya membuat akun berperan **Penghuni**.\n"
+                "- Status awal **Menunggu Verifikasi**; akun belum dapat masuk ke dashboard.\n"
+                "- Owner/Admin mencocokkan pendaftar dengan data **Penghuni** yang sudah ada lalu "
+                "menghubungkannya. Data penghuni **tidak** dibuat ganda.\n"
+                "- Pendaftaran yang tidak sesuai dapat **ditolak**."
+            )
+        with st.expander("🔑 B01 — Nomor kamar unik"):
             st.markdown(
                 "Nomor kamar adalah kode bisnis yang dikenal pemilik (A01, B01, C01) dan "
-                "**tidak boleh kembar**. Jika nomor sudah dipakai, sistem menolak kamar baru. "
-                "Contoh ditolak: menambah **A01** saat A01 sudah ada."
+                "**tidak boleh kembar**. Contoh ditolak: menambah **A01** saat A01 sudah ada."
             )
         with st.expander("📅 B06 — Tanggal selesai harus setelah tanggal mulai"):
             st.markdown(
-                "Sistem menolak sewa bila tanggal selesai sama dengan atau sebelum tanggal mulai. "
-                "Contoh diterima: 01-01-2027 s.d. 31-03-2027. "
-                "Contoh ditolak: 15-12-2026 s.d. 10-12-2026."
+                "Sistem menolak sewa bila tanggal selesai sama dengan atau sebelum tanggal mulai."
             )
         with st.expander("💵 B08 — Nominal pembayaran"):
             st.markdown(
-                "Nominal pembayaran harus **lebih dari 0** dan **sama dengan harga_bulanan pada sewa**. "
-                "Nominal 0 ditolak. Pembayaran sebagian belum didukung."
+                "Nominal pembayaran harus **lebih dari 0** dan **sama dengan harga_bulanan pada sewa**."
             )
         with st.expander("🗑️ B10 — Larangan hapus data yang punya riwayat"):
             st.markdown(
                 "- Kamar tidak bisa dihapus jika punya riwayat sewa.\n"
                 "- Penghuni tidak bisa dihapus jika punya catatan sewa.\n"
                 "- Sewa tidak bisa dihapus jika sudah ada pembayaran.\n"
-                "- Pembayaran tidak dihapus permanen: gunakan **Batalkan** dengan alasan agar "
-                "jejak audit tetap tersimpan dan periode dapat dibayar ulang."
+                "- Pembayaran tidak dihapus permanen: gunakan **Batalkan** dengan alasan."
             )
         with st.expander("🔁 B14 — Satu periode hanya sekali"):
             st.markdown(
-                "Sewa hanya boleh memiliki **satu pembayaran aktif untuk bulan dan tahun yang sama**. "
-                "Pembayaran kedua untuk periode yang sama ditolak. Setelah pembayaran dibatalkan, "
-                "periode tersebut boleh dibayar ulang."
+                "Sewa hanya boleh memiliki **satu pembayaran aktif untuk bulan dan tahun yang sama**."
             )
         with st.expander("🚦 Status kamar otomatis"):
             st.markdown(
-                "**Ditempati** — kamar punya sewa Aktif dan tanggal hari ini berada di antara tanggal "
-                "mulai dan selesai.\n\n"
-                "**Tersedia** — tidak ada sewa seperti itu. Sewa yang tanggal selesainya sudah lewat "
-                "otomatis menjadi **Selesai**."
+                "**Ditempati** — kamar punya sewa Aktif dengan hari ini di antara tanggal mulai dan selesai. "
+                "**Tersedia** — tidak ada sewa seperti itu."
             )
         with st.expander("💳 Status pembayaran"):
             st.markdown(
-                "**Lunas** — pembayaran untuk periode itu sudah dicatat.\n\n"
-                "**Belum Dibayar** — belum membayar dan belum melewati jatuh tempo tanggal 10. "
-                "Untuk periode pertama, jatuh tempo tidak mendahului tanggal masuk.\n\n"
-                "**Terlambat** — belum membayar dan sudah melewati tanggal 10."
+                "**Lunas** pembayaran tercatat · **Belum Dibayar** belum lewat jatuh tempo tanggal 10 · "
+                "**Terlambat** sudah lewat tanggal 10."
             )
         with st.expander("⚔️ Deteksi jadwal bertabrakan"):
             st.markdown(
                 "Bentrok jika **tanggal mulai baru ≤ tanggal selesai lama** DAN "
-                "**tanggal selesai baru ≥ tanggal mulai lama**. Contoh: kamar A01 disewa sampai "
-                "31-12-2026, calon penghuni baru ingin masuk 15-12-2026 → sewa ditolak. "
-                "Penghuni baru bisa mulai 01-01-2027."
-            )
-        with st.expander("🧮 Harga bulanan & normalisasi"):
-            st.markdown(
-                "`harga_bulanan` ada di tabel **Kamar** (harga berlaku saat ini, bisa berubah) dan "
-                "di tabel **Sewa** (harga yang disepakati, tidak berubah). Harga disalin saat sewa "
-                "dibuat agar riwayat pembayaran tidak ikut berubah ketika harga kamar naik/turun.\n\n"
-                "**1NF** setiap kolom satu nilai dan setiap tabel punya primary key. "
-                "**2NF** primary key satu kolom. **3NF** data penghuni/kamar tidak ditulis ulang di "
-                "sewa/pembayaran, kecuali `harga_bulanan` yang disengaja."
+                "**tanggal selesai baru ≥ tanggal mulai lama**."
             )
         with st.expander("🔢 Format ID otomatis"):
             st.markdown(
@@ -559,17 +708,14 @@ def render() -> None:
                 "| Kamar | K + 3 digit | K001 |\n"
                 "| Penghuni | P + 3 digit | P001 |\n"
                 "| Sewa | S + 3 digit | S001 |\n"
-                "| Pembayaran | BY + 3 digit | BY001 |\n\n"
-                "ID dibuat otomatis oleh Python. Nomor kamar tetap menjadi kode bisnis yang dikenal "
-                "pemilik; ID internal hanya dipakai sistem."
+                "| Pembayaran | BY + 3 digit | BY001 |\n"
             )
 
     # ------------------------------------------------------------------
-    # PENGGUNA (khusus admin)
+    # PENGGUNA
     # ------------------------------------------------------------------
-    if "👥 Pengguna" in tabs:
-        with tabs["👥 Pengguna"]:
-            _render_users(user)
+    with tabs["👥 Pengguna"]:
+        _render_users(user)
 
     # ------------------------------------------------------------------
     # TENTANG
@@ -580,12 +726,11 @@ def render() -> None:
             """
             <div class="ks-panel" style="margin-bottom:14px;">
               <div class="ks-panel-title" style="font-size:18px;">🏡 KOSPACE</div>
-              <div class="ks-panel-sub" style="margin-bottom:10px;">Sistem administrasi kos · akses pengelola</div>
+              <div class="ks-panel-sub" style="margin-bottom:10px;">Sistem administrasi kos · multi user 3 peran</div>
               <div style="font-size:13px;color:#475569;line-height:1.7;">
                 KOSPACE membantu pemilik kos mengelola data kamar, identitas penghuni, masa sewa, dan
-                pembayaran dalam satu sistem. Dibangun dengan <b>Python</b>, <b>Streamlit</b>, dan
-                <b>SQLite</b> sehingga data lebih terstruktur, mudah dicari, dan riwayatnya dapat
-                diperiksa kapan saja.
+                pembayaran dalam satu sistem, dengan akses terpisah untuk <b>Owner</b>, <b>Admin</b>,
+                dan <b>Penghuni</b>. Dibangun dengan <b>Python</b>, <b>Streamlit</b>, dan <b>SQLite</b>.
               </div>
             </div>
             """,
@@ -596,19 +741,18 @@ def render() -> None:
         with a:
             ui.panel(
                 "Lingkup sistem",
-                "Sesuai dokumen perancangan",
+                "Versi multi user 3 peran",
                 """
                 <ul style="font-size:12.5px;color:#475569;line-height:1.8;padding-left:18px;margin:0;">
-                  <li>Dashboard ringkasan data kos</li>
-                  <li>Tambah, lihat, ubah, hapus kamar</li>
-                  <li>Tambah, lihat, ubah, hapus penghuni</li>
-                  <li>Pencatatan sewa dan masa sewa</li>
+                  <li>Dashboard berbeda per peran</li>
+                  <li>Tiga peran: Owner, Admin, Penghuni</li>
+                  <li>Pendaftaran akun Penghuni + verifikasi</li>
+                  <li>Pengelolaan akun Admin oleh Owner</li>
+                  <li>Ganti & reset password dengan aturan peran</li>
+                  <li>Data kamar, penghuni, sewa, dan pembayaran</li>
                   <li>Pembayaran per periode + status otomatis</li>
-                  <li>Riwayat dan detail transaksi</li>
-                  <li>Pencegahan jadwal sewa bertabrakan</li>
-                  <li>Masuk dan daftar akun dengan kode undangan</li>
-                  <li>Tiga peran: Admin, Pengelola, dan Penghuni</li>
-                  <li>Portal penghuni untuk kamar, sewa, dan tagihan miliknya</li>
+                  <li>Kuitansi siap cetak & pembatalan beralasan</li>
+                  <li>Log aktivitas beserta pelaku</li>
                 </ul>
                 """,
             )
@@ -618,12 +762,11 @@ def render() -> None:
                 "Di luar lingkup versi ini",
                 """
                 <ul style="font-size:12.5px;color:#475569;line-height:1.8;padding-left:18px;margin:0;">
-                  <li>Pendaftaran terbuka tanpa kode undangan</li>
-                  <li>Belum ada pemesanan mandiri</li>
+                  <li>Belum ada booking kamar mandiri</li>
                   <li>Belum ada pembayaran online</li>
                   <li>Belum ada deposit dan token listrik</li>
-                  <li>Belum ada kuitansi dan pengingat WhatsApp</li>
-                  <li>Belum ada pembayaran mandiri dari portal penghuni</li>
+                  <li>Belum ada pengingat WhatsApp</li>
+                  <li>Penghuni tidak dapat mengubah data kamar/sewa/pembayaran</li>
                 </ul>
                 <div style="font-size:11px;color:#94a3b8;margin-top:10px;">
                   Aplikasi dapat dijalankan lokal atau di Streamlit Community Cloud.
@@ -645,5 +788,5 @@ def render() -> None:
         )
         st.caption(
             "Dosen pengampu: Dwi Budi Santoso, S.Kom., M.Kom. · "
-            f"Versi aplikasi 1.1 · Database SQLite · {info['size_kb']} KB"
+            f"Versi aplikasi 1.2 · Database SQLite · {info['size_kb']} KB"
         )

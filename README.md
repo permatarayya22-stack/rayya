@@ -1,8 +1,10 @@
 # 🏡 KOSPACE — Sistem Administrasi Pengelolaan Kos
 
-Aplikasi administrasi kos dengan **login multi-peran** (akun dibuat admin atau daftar mandiri dengan kode undangan). Data operasional disimpan di **SQLite**, sedangkan akun pengguna disimpan di **Supabase Postgres** dengan password ter-hash **Argon2id**. Dibangun dengan **Python** dan **Streamlit**.
+Aplikasi administrasi kos dengan **login multi-peran tiga tingkat**. Data operasional disimpan di **SQLite**, sedangkan akun pengguna disimpan di **Supabase Postgres** dengan password ter-hash **Argon2id**. Dibangun dengan **Python** dan **Streamlit**.
 
-Seluruh antarmuka menggunakan **Bahasa Indonesia**. Ada tiga peran: **Admin** (akses penuh + kelola akun), **Pengelola** (halaman operasional tanpa kelola akun dan tanpa tindakan pemeliharaan database), dan **Penghuni** (portal baca-saja untuk kamar, kontrak, dan tagihannya sendiri).
+Seluruh antarmuka menggunakan **Bahasa Indonesia**. Ada tiga peran: **Owner** (akses tertinggi, termasuk kelola akun Admin dan laporan keuangan), **Admin** (operasional harian + verifikasi pendaftaran penghuni), dan **Penghuni** (hanya data miliknya sendiri).
+
+> **Model tiga peran (v1.2)** — peran lama `admin` / `pengelola` / `penghuni` dilebur menjadi **Owner / Admin / Penghuni**. Akun `pengelola` lama otomatis dipetakan menjadi Admin, dan data Kamar, Penghuni, Sewa, serta Pembayaran tetap utuh.
 
 ---
 
@@ -10,15 +12,16 @@ Seluruh antarmuka menggunakan **Bahasa Indonesia**. Ada tiga peran: **Admin** (a
 
 | Halaman | Isi |
 |---|---|
-| 🏠 **Dashboard** | Ringkasan kamar, okupansi, penerimaan periode (bisa dipilih bulan/tahun), tunggakan, grafik pendapatan 6 bulan yang mengikuti periode terpilih, pembayaran terbaru, sewa aktif, dan aktivitas terakhir. |
+| 🏠 **Dashboard** | **Owner**: ringkasan kamar, okupansi, penerimaan periode, tunggakan, ringkasan keuangan (nilai kontrak, jumlah akun menunggu), grafik pendapatan, dan akses cepat ke kelola Admin. **Admin**: ringkasan operasional, data sewa, status pembayaran, dan daftar pendaftaran yang menunggu verifikasi. **Penghuni**: kamar, tipe, harga, masa sewa, status sewa & pembayaran, serta riwayat pembayaran sendiri. |
 | 🚪 **Kamar** | Daftar dan filter 25 kamar, rekap per tipe, tambah kamar, detail kamar, ubah, dan hapus dengan pengaman B10. |
 | 👤 **Penghuni** | Daftar dan pencarian penghuni, tambah, detail profil, riwayat sewa/pembayaran, ubah, dan hapus dengan pengaman B10. |
 | 📄 **Sewa** | Daftar kontrak, pembuatan sewa dengan deteksi bentrok, detail tagihan per periode, catat pembayaran, akhiri sewa, ubah tanggal/harga, dan hapus dengan pengaman B10. |
 | 💳 **Pembayaran** | Daftar tagihan per periode dengan status otomatis, pencatatan pembayaran, riwayat transaksi, detail pembayaran, **kuitansi siap cetak (A5)**, dan **pembatalan pembayaran beralasan** (bukan hapus permanen, sehingga jejak audit tetap ada dan periode dapat dibayar ulang). |
 | 🕘 **Riwayat** | Riwayat per penghuni, riwayat per kamar, linimasa transaksi, dan log aktivitas sistem **beserta pelaku (username)** setiap tindakan. |
-| ⚙️ **Pengaturan** | Informasi database, ekspor CSV/ZIP, dokumentasi aturan bisnis, kelola akun pengguna (khusus admin), dan profil tim. Tindakan pemeliharaan (muat ulang data contoh, hapus transaksi, bersihkan penghuni, reset total) hanya dapat dijalankan **admin**. |
-| 🔐 **Masuk & Daftar** | Tab **Masuk** dengan username/password dan tab **Daftar** dengan kode undangan (akun baru otomatis Pengelola). Setiap pengguna yang sudah masuk dapat **mengganti sandinya sendiri** melalui sidebar. Sesi disimpan di `st.session_state` dan tombol keluar ada di sidebar. |
-| 🏡 **Portal Saya** | Hanya untuk akun berperan Penghuni: kamar yang dihuni, kontrak sewa, seluruh tagihan per periode beserta status, dan riwayat pembayaran milik akun tersebut (baca-saja). |
+| ⚙️ **Pengaturan** | Informasi database, ekspor CSV/ZIP, dokumentasi aturan bisnis, daftar pengguna (sesuai peran), dan profil sendiri. Tindakan pemeliharaan (muat ulang data contoh, hapus transaksi, bersihkan penghuni, reset total) **hanya Owner**. |
+| 👥 **Akun Admin** | **Khusus Owner.** Buat, ubah, aktifkan/nonaktifkan, dan reset password akun Admin. Owner tidak dapat menghapus atau mengambil alih akun Owner. |
+| 🛡️ **Verifikasi Penghuni** | **Owner & Admin.** Menyetujui atau menolak pendaftaran akun Penghuni, dan **menghubungkannya ke data penghuni yang sudah ada** (tidak membuat data penghuni duplikat). |
+| 🔐 **Masuk, Daftar & Cek Status** | Satu halaman masuk untuk tiga peran. Tab **Daftar** khusus calon Penghuni (tanpa pilihan peran). Tab **Cek Status** menampilkan status pendaftaran. Ganti password mandiri tersedia di sidebar; akun dengan password sementara **wajib** mengganti sebelum masuk dashboard. |
 
 Fitur pendukung:
 
@@ -127,74 +130,72 @@ Tekan `Ctrl + C` di terminal.
 ## 🔐 Login & akun pengguna
 
 1. Buat project di [Supabase](https://supabase.com), lalu salin connection string **Session Pooler** (IPv4) dari Dashboard > Connect.
-2. Salin `.streamlit/secrets.toml.example` menjadi `.streamlit/secrets.toml`, lalu isi `DATABASE_URL`, `ADMIN_USERNAME`, dan `ADMIN_PASSWORD`. Di Streamlit Community Cloud, isi nilai yang sama di **Settings > Secrets**. Alternatif: jalankan `.venv\Scripts\python scripts\isi_secrets.py` lalu tempel connection string dan ikuti prompt (password DB akan di-URL-encode otomatis).
-3. Saat aplikasi dijalankan dan tabel `users` masih kosong, akun admin pertama dibuat otomatis dari `ADMIN_USERNAME` / `ADMIN_PASSWORD` (password minimal 12 karakter).
-4. Setelah masuk, admin dapat menambah akun, mereset password, dan menonaktifkan akun di **Pengaturan > Pengguna**.
-5. Lima percobaan login gagal berturut-turut membuat akun terkunci selama 15 menit.
-6. Password disimpan sebagai hash Argon2id (parameter `t=3, m=64 MiB, p=4`); password asli tidak pernah disimpan.
+2. Salin `.streamlit/secrets.toml.example` menjadi `.streamlit/secrets.toml`, lalu isi `DATABASE_URL`. Di Streamlit Community Cloud, isi nilai yang sama di **Settings > Secrets**. Alternatif: jalankan `python scripts/isi_secrets.py` lalu tempel connection string (password DB akan di-URL-encode otomatis).
+3. Saat aplikasi dijalankan pertama kali, tabel `users` dibuat dan **akun awal Owner & Admin dibuat satu kali** dari daftar di bawah. Penanda `akun_awal_v2` di tabel `meta` mencegah akun dibuat ulang setiap start.
+4. Lima percobaan login gagal berturut-turut membuat akun terkunci selama 15 menit.
+5. Password disimpan sebagai hash Argon2id (parameter `t=3, m=64 MiB, p=4`); password asli tidak pernah disimpan maupun ditampilkan.
 
-### Ganti sandi mandiri
+### Akun awal (dibuat sekali, wajib ganti password)
 
-Setiap pengguna yang sudah masuk — **Admin**, **Pengelola**, maupun **Penghuni** — dapat membuka **🔑 Ganti sandi** di sidebar, lalu mengisi password lama, password baru (minimal 12 karakter), dan ulangi password baru. Password lama diverifikasi dengan hash yang tersimpan, password baru tidak boleh sama dengan yang lama, dan perubahan dicatat di log aktivitas sebagai `username mengganti password sendiri`. Fitur ini tidak bergantung pada admin; admin tetap dapat mereset password akun lain di **Pengaturan > Pengguna**.
+| Nama | Username | Password awal | Peran |
+|---|---|---|---|
+| Rayya | `owner.rayya` | `ownerkospace2026` | Owner |
+| Aurel | `admin.aurel` | `admin1aurel#kospace` | Admin |
+| Alya | `admin.alya` | `admin1alya#kospace` | Admin |
+| Shintia | `admin.shintia` | `admin1shintia#kospace` | Admin |
+
+Keempat akun dibuat dengan status **Aktif** dan penanda `harus_ganti_password`. Saat login pertama, pengguna **diwajibkan** mengganti password sebelum dashboard dapat diakses — jadi password di atas hanya berlaku sekali. Bila perlu mengembalikan akun awal ke kondisi semula, Owner dapat memakai **👥 Akun Admin → 🔁 Akun awal Owner & Admin** (hanya terlihat oleh Owner).
 
 ### Peran pengguna
 
-| Peran | Navigasi | Catatan |
+| Peran | Navigasi | Hak & batasan |
 |---|---|---|
-| **Admin** | Dashboard, Kamar, Penghuni, Sewa, Pembayaran, Riwayat, Pengaturan | Akses penuh, termasuk tab **👥 Pengguna** dan seluruh tindakan pemeliharaan database. |
-| **Pengelola** | Dashboard, Kamar, Penghuni, Sewa, Pembayaran, Riwayat, Pengaturan | Operasional harian. Tidak melihat tab **👥 Pengguna** dan tombol pemeliharaan database dinonaktifkan. |
-| **Penghuni** | Portal Saya | Hanya melihat data miliknya. Akun penghuni wajib dihubungkan ke satu baris tabel `penghuni` saat dibuat. |
+| **Owner** | Dashboard Owner, Kamar, Penghuni, Sewa, Pembayaran, Riwayat, Pengaturan, **Akun Admin**, Verifikasi Penghuni | Akses tertinggi: seluruh dashboard, verifikasi & reset password semua akun, laporan/rekapitulasi keuangan, membuat & menonaktifkan Admin, tindakan pemeliharaan database. |
+| **Admin** | Dashboard Admin, Kamar, Penghuni, Sewa, Pembayaran, Riwayat, Pengaturan, Verifikasi Penghuni | Operasional harian + verifikasi pendaftaran + reset password **Penghuni**. **Tidak dapat** membuat/mengubah Owner atau Admin lain, mengubah peran, mereset password Owner/Admin lain, atau menjalankan pemeliharaan database. |
+| **Penghuni** | Dashboard Penghuni | Hanya data sendiri: kamar, tipe & harga, masa sewa, status sewa, status pembayaran, riwayat pembayaran sendiri. Dapat mengubah profil terbatas dan password sendiri. Tidak dapat melihat data penghuni lain, mengubah kamar/sewa/pembayaran, atau membuka dashboard Owner/Admin. |
 
-Saat admin membuat akun berperan **Penghuni** di **Pengaturan → Pengguna**, admin memilih data penghuni yang akan ditautkan. Akun tanpa tautan ditolak agar portal tidak menampilkan data orang lain. Peran dapat diubah dengan membuat ulang akun (belum ada editor peran di UI).
+Pembatasan ditegakkan **di lapisan backend**, bukan hanya dengan menyembunyikan menu: setiap halaman memanggil `auth.require_owner()` / `require_operational()` / `require_accounts()`, dan setiap fungsi tulis di `logic.py` memeriksa peran lewat `_wajib_operasional()` sebelum menyentuh database. Penghuni yang mencoba menembak fungsi tulis akan mendapat `BusinessError`.
 
-#### Contoh pengisian akun
+### Ganti sandi mandiri
 
-Admin membuka **⚙️ Pengaturan → 👥 Pengguna → Tambah pengguna baru**, lalu mengisi:
-
-| Peran | Data penghuni | Username | Password awal | Hasil login |
-|---|---|---|---|---|
-| `Pengelola` | — (tidak muncul) | `pengelola.kos` | `KelolaKos2026!` | Menu operasional penuh, tanpa tab Pengguna |
-| `Penghuni` | `Salsabila Putri · A01 · P001` | `penghuni.salsa` | `SalsaKos2026!` | Hanya **🏡 Portal Saya** milik Salsabila |
-| `Penghuni` | `Nadia Rahma · A02 · P002` | `penghuni.nadia` | `NadiaKos2026!` | Hanya **🏡 Portal Saya** milik Nadia |
-
-Aturan pengisian: **username** huruf kecil/angka/titik/garis bawah, 3–50 karakter; **password** minimal 12 karakter. Label pada pilihan *Data penghuni* mengikuti format `Nama · Kamar · ID` — pastikan nama dan kamarnya cocok dengan orang yang akan diberi akun. Nilai di atas hanya contoh; ganti password sebelum dipakai sungguhan.
-
-> Contoh label di atas mengacu pada **data contoh bawaan**. Jika database sudah direset atau data penghuni dihapus, pilihan *Data penghuni* akan kosong dan menampilkan arahan untuk menambah penghuni dulu lewat menu **👤 Penghuni** (atau memuat ulang data contoh di **Pengaturan → Database**).
-
-Setelah akun dibuat, penghuni login sendiri di tab **🔑 Masuk** dengan username dan password tersebut — tidak perlu didampingi admin lagi.
+Setiap pengguna yang sudah masuk dapat membuka **🔑 Ganti sandi** di sidebar, lalu mengisi password lama, password baru (minimal 12 karakter), dan ulangi password baru. Password lama diverifikasi dengan hash tersimpan, password baru tidak boleh sama dengan yang lama, dan perubahan dicatat di log aktivitas. Owner dapat mereset password Admin **dan** Penghuni; Admin hanya dapat mereset password Penghuni. Password hasil reset otomatis bertanda `harus_ganti_password` sehingga wajib diganti saat login berikutnya.
 
 ### Pendaftaran mandiri (tab Daftar)
 
-- Isi `SIGNUP_CODE` di secrets untuk mengaktifkan tab **Daftar** pada halaman login. Tanpa `SIGNUP_CODE`, tab tetap tampil tetapi menampilkan pesan bahwa pendaftaran dinonaktifkan.
-- Pengelola baru mendaftar dengan username, password (minimal 12 karakter), dan kode undangan. Kode dibandingkan secara aman (`hmac.compare_digest`).
-- Akun hasil pendaftaran selalu berperan **Pengelola** (non-admin). Admin tetap dapat menonaktifkan atau mereset password akun tersebut di **Pengaturan > Pengguna**.
-- Setelah berhasil daftar, pengguna diarahkan kembali ke tab Masuk dengan username terisi.
+- Tab **📝 Daftar** terbuka untuk umum dan **hanya membuat akun berperan Penghuni** — tidak ada pemilih peran di formulir (peran dipaksa `penghuni` di backend).
+- Isian: nama lengkap, nomor telepon, username, password, konfirmasi password. Password minimal 12 karakter dan konfirmasi harus sama.
+- Username harus unik (dicek case-insensitive lewat indeks `users_username_lower_idx`) dan boleh memakai titik, mis. `sari.dewi`. Karakter yang diizinkan: huruf kecil, angka, titik, garis bawah, strip (3–50 karakter).
+- Akun baru berstatus **Menunggu Verifikasi** dan **tidak dapat masuk** sebelum disetujui.
+- Owner atau Admin membuka **🛡️ Verifikasi Penghuni**, memilih pendaftar, lalu menghubungkannya ke **data penghuni yang sudah ada**. Sistem menolak bila data penghuni tersebut sudah tertaut ke akun aktif lain.
+- **Pendaftaran tidak membuat data penghuni baru** dan tidak melakukan pemesanan kamar otomatis. Bila orang tersebut belum ada di data penghuni, tambahkan dulu lewat **👤 Penghuni → ➕ Tambah penghuni**.
+- Pendaftar dapat memeriksa statusnya di tab **🔎 Cek Status**.
 
 ### Mode demo lokal (SQLite)
 
-- Untuk demo tanpa Supabase, isi `DATABASE_URL = "sqlite:///kospace_auth.db"` di secrets.
-- Halaman login menampilkan kartu **Akun demo** berisi username dan password dari `ADMIN_USERNAME` / `ADMIN_PASSWORD`.
-- Kartu itu hanya muncul jika password di secrets masih cocok dengan hash di database. Bila password diganti lewat **Pengaturan > Pengguna**, kartu disembunyikan agar tidak menampilkan kredensial yang salah.
-- Kartu demo tidak pernah muncul saat memakai Supabase, sehingga aman untuk produksi.
-- Tab **Daftar** ikut menampilkan kartu **Kode undangan demo** berisi nilai `SIGNUP_CODE`, juga hanya pada mode SQLite.
-- Saat data contoh dimuat (run pertama atau tombol **Muat ulang data contoh**), aplikasi otomatis membuat/menyegarkan akun demo berikut:
-
-  | Username | Password | Peran | Data penghuni |
-  |---|---|---|---|
-  | `aysalova` | `KelolaKos2026!` | Pengelola | — |
-  | `penghuni.intan` | `IntanKos2026!` | Penghuni | Intan Permata |
-  | `penghuni.salsa` | `SalsaKos2026!` | Penghuni | Salsabila Putri |
-
-  Akun demo diaktifkan kembali dan password-nya dikembalikan ke nilai di atas setiap data contoh dimuat ulang. Pada mode SQLite akun dibuat otomatis. Pada mode Supabase (aplikasi online), buka **Pengaturan → Pengguna → Akun demo → Buat / segarkan akun demo** satu kali; tombol ini juga memakai password yang sama.
+- Untuk demo tanpa Supabase, isi `DATABASE_URL = "sqlite:///kospace.db"` di secrets (atau lewat environment variable `DATABASE_URL`, yang diprioritaskan).
+- Akun awal Owner & Admin tetap dibuat otomatis dengan aturan yang sama, termasuk kewajiban ganti password.
+- Tidak ada kartu kredensial demo di halaman login: password awal hanya ditampilkan di README ini dan wajib diganti pada login pertama.
+- Untuk mengembalikan akun awal ke password di tabel atas, buka **👥 Akun Admin → 🔁 Akun awal Owner & Admin** sebagai Owner.
 
 > File `.streamlit/secrets.toml` sudah masuk `.gitignore`. Jangan commit kredensial asli.
+
+### Pengujian peran
+
+Tiga skrip uji otomatis tersedia dan **selalu berjalan pada salinan database** (`backup/kospace-before-3role.db`), sehingga data asli tidak tersentuh:
+
+```powershell
+python scripts/uji_peran.py        # 83 pemeriksaan: migrasi, akun awal, login, RBAC, isolasi data
+python scripts/uji_apptest.py      # 47 pemeriksaan: UI login form + semua halaman per peran
+python scripts/uji_alur_daftar.py  # 17 pemeriksaan: daftar -> verifikasi -> login lewat form UI
+```
 
 ---
 
 ## 💾 Database
 
 - Lokasi SQLite: `kospace.db` di folder proyek yang sama dengan `app.py`.
-- Tabel `users` berada di Supabase Postgres agar akun tetap ada saat Streamlit Cloud reboot/redeploy. Kolom: `id`, `username`, `password_hash`, `role` (`admin`/`pengelola`/`penghuni`), `penghuni_id` (tautan opsional ke data penghuni), `is_active`, `created_at`, `last_login_at`, serta kolom penguncian percobaan login. Skema lama dengan `is_admin` dimigrasi otomatis.
+- Tabel `users` berada di Supabase Postgres agar akun tetap ada saat Streamlit Cloud reboot/redeploy. Kolom: `id`, `nama`, `username` (unik, case-insensitive), `telepon`, `password_hash`, `role` (`owner`/`admin`/`penghuni`), `penghuni_id` (FK opsional ke data penghuni; kosong untuk Owner/Admin), `status_akun` (`Aktif`/`Menunggu Verifikasi`/`Ditolak`/`Nonaktif`), `harus_ganti_password`, `is_active`, `failed_attempts`, `locked_until`, `created_at`, `updated_at`, `last_login_at`.
+- Migrasi otomatis: kolom lama `is_admin` dikonversi ke `role` lalu dihapus; `pemilik` → `owner`; nilai peran lain → `penghuni`. Penghuni lama tanpa `penghuni_id` dinonaktifkan **hanya sekali saat migrasi** agar tidak melihat data kosong. Akun pendaftar baru tidak terpengaruh.
 - Format tanggal di database: **YYYY-MM-DD**.
 - Format tanggal di tampilan: **DD-MM-YYYY**.
 - Foreign key SQLite selalu diaktifkan (`PRAGMA foreign_keys = ON`).
@@ -304,7 +305,7 @@ Pada run pertama, aplikasi otomatis mengisi:
 - 6 penghuni contoh.
 - 6 kontrak sewa dengan tanggal relatif terhadap hari ini.
 - 16 pembayaran, termasuk satu periode yang sengaja terlambat untuk menguji status `Terlambat`.
-- Pada mode SQLite, tiga akun demo (`aysalova`, `penghuni.intan`, `penghuni.salsa`) dibuat/disegarkan otomatis.
+- Akun awal Owner & Admin (`owner.rayya`, `admin.aurel`, `admin.alya`, `admin.shintia`) dibuat otomatis satu kali.
 
 Data contoh dapat dimuat ulang atau dihapus melalui **Pengaturan → Database**.
 
@@ -381,8 +382,9 @@ KOSPACE FINAL/
 
 ## 🔒 Batasan versi ini
 
-- Portal penghuni bersifat baca-saja; belum ada pembayaran mandiri dari portal.
-- Akun baru melalui pendaftaran mandiri selalu berperan **Pengelola**; akun Penghuni hanya dibuat admin dengan tautan data penghuni.
+- Portal penghuni tidak dapat mengubah data sewa/pembayaran; belum ada pembayaran mandiri dari portal (Penghuni dapat memperbarui profil terbatas dan password sendiri).
+- Akun baru melalui pendaftaran mandiri selalu berperan **Penghuni** dan wajib diverifikasi Owner/Admin sebelum bisa masuk.
+- Peran akun tidak dapat diubah dari UI; buat akun baru bila peran perlu berbeda (khusus Admin, dibuat oleh Owner).
 - Belum ada pembayaran online.
 - Belum ada deposit, token listrik, atau pengingat WhatsApp.
 - Kuitansi berupa dokumen HTML siap cetak; PDF dihasilkan melalui dialog cetak browser (**Save as PDF**), belum ada PDF yang dibuat di server. Kuitansi diunduh dari halaman **Pembayaran**, belum tersedia di portal penghuni.

@@ -4,3 +4,10 @@ __pycache__/
 venv/
 .streamlit/secrets.toml
 kospace_auth.db
+
+# Database preview lokal & artefak uji
+preview.db
+preview.db-wal
+preview.db-shm
+*.db-wal
+*.db-shm

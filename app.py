@@ -32,21 +32,25 @@ from kospace.views import (  # noqa: E402
     portal,
     riwayat,
     sewa,
+    verifikasi,
 )
 
 ICONS = {
-    "Dashboard": "🏠",
+    "Dashboard Owner": "🏠",
+    "Dashboard Admin": "🏠",
+    "Dashboard Penghuni": "🏡",
     "Kamar": "🚪",
     "Penghuni": "👤",
     "Sewa": "📄",
     "Pembayaran": "💳",
     "Riwayat": "🕘",
     "Pengaturan": "⚙️",
-    "Portal Saya": "🏡",
+    "Akun Admin": "👥",
+    "Verifikasi Penghuni": "🛡️",
 }
 
-PAGES = {
-    "Dashboard": dashboard.render,
+OPERASIONAL = {
+    "Dashboard Admin": dashboard.render_admin,
     "Kamar": kamar.render,
     "Penghuni": penghuni.render,
     "Sewa": sewa.render,
@@ -55,11 +59,27 @@ PAGES = {
     "Pengaturan": pengaturan.render,
 }
 
-PORTAL = {"Portal Saya": portal.render}
+OWNER_PAGES = {"Dashboard Owner": dashboard.render_owner, **OPERASIONAL}
+ADMIN_PAGES = dict(OPERASIONAL)
+# "Akun Admin" hanya untuk Owner; "Verifikasi Penghuni" untuk Owner + Admin.
+OWNER_PAGES_EXTRA = {
+    "Akun Admin": pengaturan.render_akun_admin,
+    "Verifikasi Penghuni": verifikasi.render,
+}
+ADMIN_PAGES_EXTRA = {
+    "Verifikasi Penghuni": verifikasi.render,
+}
+
+PENGHUNI_PAGES = {"Dashboard Penghuni": portal.render}
 
 
 def _pages_for(role: str | None) -> dict:
-    return PORTAL if role == "penghuni" else PAGES
+    role = auth.normalize_role(role)
+    if role == auth.ROLE_OWNER:
+        return {**OWNER_PAGES, **OWNER_PAGES_EXTRA}
+    if role == auth.ROLE_ADMIN:
+        return {**ADMIN_PAGES, **ADMIN_PAGES_EXTRA}
+    return PENGHUNI_PAGES
 
 
 def _siapkan_navigasi(pages: dict) -> None:
@@ -88,7 +108,7 @@ def _sidebar(pages: dict) -> str:
         pilihan = st.radio(
             "Navigasi",
             list(pages),
-            format_func=lambda p: f"{ICONS[p]}   {p}",
+            format_func=lambda p: f"{ICONS.get(p, '•')}   {p}",
             label_visibility="collapsed",
             key="nav_radio",
         )
@@ -99,6 +119,16 @@ def _sidebar(pages: dict) -> str:
             tersedia = db.scalar("SELECT COUNT(*) FROM kamar WHERE status = 'Tersedia'") or 0
             ditempati = db.scalar("SELECT COUNT(*) FROM kamar WHERE status = 'Ditempati'") or 0
             sewa_aktif = db.scalar("SELECT COUNT(*) FROM sewa WHERE status_sewa = 'Aktif'") or 0
+            pending = 0
+            try:
+                pending = auth.users.count_pending()
+            except Exception:
+                pending = 0
+            baris_pending = (
+                f'<div class="ks-side-row"><span>🛡️ Menunggu verifikasi</span><b>{pending}</b></div>'
+                if pending
+                else ""
+            )
             st.markdown(
                 f"""
                 <div class="ks-side-card">
@@ -106,6 +136,7 @@ def _sidebar(pages: dict) -> str:
                   <div class="ks-side-row"><span>🟢 Tersedia</span><b>{tersedia}</b></div>
                   <div class="ks-side-row"><span>🔵 Ditempati</span><b>{ditempati}</b></div>
                   <div class="ks-side-row"><span>📄 Sewa aktif</span><b>{sewa_aktif}</b></div>
+                  {baris_pending}
                 </div>
                 """,
                 unsafe_allow_html=True,
@@ -113,18 +144,18 @@ def _sidebar(pages: dict) -> str:
 
         user = auth.current_user() or {}
         peran = auth.role_label(user.get("role"))
-        inisial = ui.esc((user.get("username") or "?")[:1].upper())
+        inisial = ui.esc((user.get("nama") or user.get("username") or "?")[:1].upper())
         st.markdown(
             f"""
             <div class="ks-owner">
               <div class="ks-owner-avatar">{inisial}</div>
               <div>
-                <div class="ks-owner-name">{ui.esc(user.get('username', ''))}</div>
-                <div class="ks-owner-role">{peran} · sesi aktif</div>
+                <div class="ks-owner-name">{ui.esc(user.get('nama') or user.get('username', ''))}</div>
+                <div class="ks-owner-role">{ui.esc(peran)} · {ui.esc(user.get('username', ''))}</div>
               </div>
             </div>
             <div style="font-size:10px;color:#5eead4;letter-spacing:.4px;padding:8px 2px 2px;">
-              KOSPACE v1.1 · SQLite · Streamlit
+              KOSPACE v1.2 · 3 peran · Streamlit
             </div>
             """,
             unsafe_allow_html=True,
@@ -169,6 +200,11 @@ def main() -> None:
     if not auth.is_logged_in():
         db.set_actor(None)
         login.render()
+        return
+
+    if auth.must_change_password():
+        db.set_actor(None)
+        login.render_ganti_wajib()
         return
 
     user = auth.current_user() or {}
