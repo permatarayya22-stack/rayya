@@ -529,17 +529,15 @@ def approve_registration(user_id, penghuni_id: str) -> None:
             "Pilih data penghuni yang sesuai agar akun bisa terhubung. "
             "Jangan membuat data penghuni baru bila orangnya sudah terdaftar."
         )
-    with db.connection() as conn:
-        ada = conn.execute(
-            "SELECT nama FROM penghuni WHERE id_penghuni = ?", (tautan,)
-        ).fetchone()
-        if ada is None:
-            raise AuthError("Data penghuni tidak ditemukan.")
-        lain = conn.execute(
-            "SELECT username FROM users WHERE penghuni_id = ? AND id <> ? "
-            "AND status_akun = 'Aktif'",
-            (tautan, user_id),
-        ).fetchone()
+    # PENTING: tabel `users` bisa berada di database terpisah (Supabase/Postgres)
+    # saat koneksi db lokal hanya SQLite. Karena itu semua akses ke `users`
+    # WAJIB lewat modul `users`, tidak boleh lewat `db.connection()`.
+    daftar_penghuni = {p["id_penghuni"]: p for p in db.list_penghuni()}
+    if tautan not in daftar_penghuni:
+        raise AuthError(
+            "Data penghuni tidak ditemukan. Tambahkan dulu lewat menu Penghuni."
+        )
+    lain = users.find_by_penghuni(tautan, hanya_aktif=True, kecuali_id=user_id)
     if lain is not None:
         raise AuthError(
             f"Data penghuni tersebut sudah terhubung dengan akun {lain['username']}."

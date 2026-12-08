@@ -17,12 +17,13 @@ def _label_penghuni(rows: list[dict]) -> dict[str, str]:
 
 
 def _sudah_tertaut() -> set[str]:
+    """ID penghuni yang sudah punya akun aktif (tidak boleh dipakai dua kali)."""
     try:
-        rows = auth.users.list_users(role=auth.ROLE_PENGHUNI)
+        rows = auth.users.list_users()
     except Exception:
         return set()
     return {
-        r["penghuni_id"]
+        str(r["penghuni_id"])
         for r in rows
         if r.get("penghuni_id") and str(r.get("status_akun")) == auth.STATUS_AKTIF
     }

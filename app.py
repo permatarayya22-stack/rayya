@@ -50,6 +50,8 @@ ICONS = {
 }
 
 OPERASIONAL = {
+    # "Dashboard Admin" hanya untuk peran Admin agar Owner fokus pada
+    # dashboard-nya sendiri.
     "Dashboard Admin": dashboard.render_admin,
     "Kamar": kamar.render,
     "Penghuni": penghuni.render,
@@ -59,8 +61,17 @@ OPERASIONAL = {
     "Pengaturan": pengaturan.render,
 }
 
-OWNER_PAGES = {"Dashboard Owner": dashboard.render_owner, **OPERASIONAL}
 ADMIN_PAGES = dict(OPERASIONAL)
+# Owner memakai dashboard sendiri, bukan dashboard operasional Admin.
+OWNER_PAGES = {
+    "Dashboard Owner": dashboard.render_owner,
+    "Kamar": kamar.render,
+    "Penghuni": penghuni.render,
+    "Sewa": sewa.render,
+    "Pembayaran": pembayaran.render,
+    "Riwayat": riwayat.render,
+    "Pengaturan": pengaturan.render,
+}
 # "Akun Admin" hanya untuk Owner; "Verifikasi Penghuni" untuk Owner + Admin.
 OWNER_PAGES_EXTRA = {
     "Akun Admin": pengaturan.render_akun_admin,

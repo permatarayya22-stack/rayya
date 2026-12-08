@@ -285,6 +285,29 @@ def get_user(user_id) -> dict | None:
         return _one(conn, "SELECT * FROM users WHERE id = %s", (user_id,))
 
 
+def find_by_penghuni(
+    penghuni_id: str, hanya_aktif: bool = False, kecuali_id=None
+) -> dict | None:
+    """Cari akun yang sudah tertaut ke satu data penghuni.
+
+    Dipakai saat verifikasi pendaftaran agar satu data penghuni tidak
+    dihubungkan ke dua akun aktif sekaligus.
+    """
+    if not str(penghuni_id or "").strip():
+        return None
+    kueri = "SELECT * FROM users WHERE penghuni_id = %s"
+    params: list = [penghuni_id]
+    if hanya_aktif:
+        kueri += " AND status_akun = %s"
+        params.append("Aktif")
+    if kecuali_id is not None:
+        kueri += " AND id <> %s"
+        params.append(kecuali_id)
+    kueri += " ORDER BY id LIMIT 1"
+    with connection() as conn:
+        return _one(conn, kueri, tuple(params))
+
+
 def list_users(role: str | None = None, status: str | None = None) -> list[dict]:
     kueri = (
         "SELECT id, nama, username, telepon, role, penghuni_id, status_akun, "

@@ -161,6 +161,8 @@ for peran, (uname, sandi) in PERAN.items():
         cek("owner melihat Akun Admin", any("Akun Admin" in o for o in opsi), str(opsi))
         cek("owner melihat Verifikasi Penghuni", any("Verifikasi" in o for o in opsi), str(opsi))
         cek("owner melihat Dashboard Owner", any("Dashboard Owner" in o for o in opsi), str(opsi))
+        cek("owner TIDAK melihat Dashboard Admin",
+            not any("Dashboard Admin" in o for o in opsi), str(opsi))
     if peran == "admin":
         cek("admin TIDAK melihat Akun Admin", not any("Akun Admin" in o for o in opsi), str(opsi))
         cek("admin melihat Verifikasi Penghuni", any("Verifikasi" in o for o in opsi), str(opsi))
@@ -199,6 +201,49 @@ isi = teks(at).lower()
 cek("halaman meminta ganti password", "ganti" in isi and "password" in isi, isi[:200])
 cek("dashboard tidak dapat diakses sebelum ganti password",
     not at.sidebar.radio, f"radio muncul: {[r.label for r in at.sidebar.radio]}")
+
+print("\n=== E. Setujui pendaftaran lewat UI (regresi bug verifikasi) ===")
+pending = users.list_users(role=auth.ROLE_PENGHUNI, status=auth.STATUS_MENUNGGU)
+if not pending:
+    auth.register("Calon Penghuni", "081234567891", "calon.uji",
+                  "passworduji123", "passworduji123")
+    pending = users.list_users(role=auth.ROLE_PENGHUNI, status=auth.STATUS_MENUNGGU)
+    cek("pendaftaran uji dibuat", len(pending) == 1, str(pending))
+at = buka()
+at.run()
+isi_form_login(at, *PERAN["owner"])
+at.session_state["_nav_target"] = "Verifikasi Penghuni"
+at.run()
+bersih(at, "owner -> Verifikasi Penghuni (proses)")
+tombol = [b for b in at.button if b.key == "btn_setujui"]
+cek("tombol Setujui pendaftaran tersedia", len(tombol) == 1, str([b.key for b in at.button]))
+if tombol:
+    # Pilih data penghuni yang belum tertaut akun aktif mana pun.
+    target_id = None
+    for p in db.list_penghuni():
+        if users.find_by_penghuni(p["id_penghuni"], hanya_aktif=True) is None:
+            target_id = p["id_penghuni"]
+            break
+    cek("ada data penghuni yang belum tertaut", target_id is not None)
+    if target_id:
+        pilih = [s for s in at.selectbox if s.key == "verif_penghuni"]
+        if pilih:
+            cocok = [o for o in pilih[0].options if target_id in o]
+            if cocok:
+                pilih[0].select(cocok[0])
+                at.run()
+    tombol = [b for b in at.button if b.key == "btn_setujui"]
+    cek("tombol Setujui aktif", tombol and not tombol[0].disabled,
+        f"disabled={tombol[0].disabled if tombol else 'n/a'}")
+    if tombol and not tombol[0].disabled:
+        tombol[0].click().run()
+        galat = [e.value for e in at.error if "Gagal menyetujui" in (e.value or "")]
+        cek("klik Setujui tidak menampilkan 'Gagal menyetujui'", not galat, str(galat)[:300])
+        sisa = users.list_users(role=auth.ROLE_PENGHUNI, status=auth.STATUS_MENUNGGU)
+        cek("pendaftaran berubah jadi Aktif", len(sisa) == len(pending) - 1, str(sisa)[:200])
+        tertaut = users.find_by_penghuni(target_id, hanya_aktif=True)
+        cek("akun tertaut ke data penghuni yang sudah ada", tertaut is not None,
+            "tidak ada akun tertaut")
 
 print(f"\nHASIL: {lulus} lulus, {gagal} gagal")
 if masalah:
