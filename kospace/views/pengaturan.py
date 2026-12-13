@@ -96,11 +96,11 @@ def _zip_semua() -> bytes:
 
 
 # ---------------------------------------------------------------------------
-# Akun Admin (khusus Owner)
+# Akun Pengguna (khusus Admin)
 # ---------------------------------------------------------------------------
 def render_akun_admin() -> None:
-    auth.require_owner("Halaman Akun Admin")
-    ui.page_header("👥", "Akun Admin", "Hanya Owner yang dapat membuat dan mengelola akun Admin")
+    auth.require_admin("Halaman Akun Admin")
+    ui.page_header("👥", "Akun Pengguna", "Hanya Admin yang dapat membuat dan mengelola akun pengguna")
     ui.show_flash()
 
     st.caption(
@@ -338,16 +338,16 @@ def _render_users(aktor: dict) -> None:
         width="stretch",
     )
 
-    # Reset password sesuai kewenangan.
-    if auth.is_owner():
-        boleh = [r for r in rows if auth.normalize_role(r.get("role")) in (auth.ROLE_ADMIN, auth.ROLE_PENGHUNI)]
-        catatan = "Owner dapat mereset password Admin dan Penghuni."
-    elif auth.is_admin():
-        boleh = [r for r in rows if auth.normalize_role(r.get("role")) == auth.ROLE_PENGHUNI]
-        catatan = "Admin hanya dapat mereset password Penghuni."
+    # Reset password sesuai kewenangan (sejak revisi UAS: HANYA Admin).
+    if auth.is_admin():
+        boleh = [
+            r for r in rows
+            if auth.normalize_role(r.get("role")) in (auth.ROLE_ADMIN, auth.ROLE_PENGHUNI)
+        ]
+        catatan = "Admin dapat mereset password Admin lain dan Penghuni."
     else:
         boleh = []
-        catatan = ""
+        catatan = "Owner bersifat baca-saja sehingga tidak dapat mereset password."
 
     kiri, kanan = st.columns(2)
     with kiri:
@@ -378,10 +378,10 @@ def _render_users(aktor: dict) -> None:
     with kanan:
         with st.container(border=True):
             st.markdown("**Aktif / nonaktifkan akun**")
-            if not auth.is_owner():
+            if not auth.is_admin():
                 st.caption(
-                    "Menonaktifkan akun Admin hanya dapat dilakukan Owner. Admin dapat "
-                    "memverifikasi pendaftaran di menu **Verifikasi Penghuni**."
+                    "Owner bersifat baca-saja. Pengelolaan status akun dilakukan Admin "
+                    "melalui menu **Akun Pengguna**."
                 )
             else:
                 lain = [
@@ -431,7 +431,7 @@ def _render_users(aktor: dict) -> None:
 # Halaman
 # ---------------------------------------------------------------------------
 def render() -> None:
-    auth.require_operational("Halaman pengaturan")
+    auth.require_read("Halaman pengaturan")
     info = db.database_info()
     user = auth.current_user() or {}
     ui.page_header("⚙️", "Pengaturan", "Database, ekspor data, dan aturan bisnis KOSPACE")
@@ -471,11 +471,12 @@ def render() -> None:
     # ------------------------------------------------------------------
     with tabs["🗄️ Database"]:
         ui.section("Pemeliharaan database", "Semua tindakan di bawah bersifat permanen")
-        boleh_pemeliharaan = auth.is_owner()
+        boleh_pemeliharaan = auth.is_admin()
         if not boleh_pemeliharaan:
             st.caption(
                 "Tindakan pemeliharaan database (reset/muat ulang data) hanya dapat "
-                "dijalankan oleh Owner."
+                "dijalankan oleh Admin. Owner bersifat baca-saja dan tetap dapat "
+                "mengunduh berkas CSV pada tab Ekspor data."
             )
         kiri, kanan = st.columns(2)
 
@@ -553,8 +554,8 @@ def render() -> None:
             [
                 {"Tabel": "kamar", "Primary Key": "id_kamar", "Atribut": "nomor_kamar, tipe, harga_bulanan, fasilitas, status"},
                 {"Tabel": "penghuni", "Primary Key": "id_penghuni", "Atribut": "nama, telepon, telepon_ortu, alamat"},
-                {"Tabel": "sewa", "Primary Key": "id_sewa", "Atribut": "id_penghuni (FK), id_kamar (FK), tanggal_mulai, tanggal_selesai, durasi, harga_bulanan, status_sewa"},
-                {"Tabel": "pembayaran", "Primary Key": "id_pembayaran", "Atribut": "id_sewa (FK), periode_bulan, periode_tahun, tanggal_bayar, nominal, status_pembayaran"},
+                {"Tabel": "sewa", "Primary Key": "id_sewa", "Atribut": "id_penghuni (FK), id_kamar (FK), tanggal_mulai, tanggal_selesai, durasi, harga_bulanan, status_sewa, dibuat_oleh, dibuat_pada, dibatalkan, alasan_batal, dibatalkan_oleh, dibatalkan_pada"},
+                {"Tabel": "pembayaran", "Primary Key": "id_pembayaran", "Atribut": "id_sewa (FK), periode_bulan, periode_tahun, tanggal_bayar, nominal, status_pembayaran, dibuat_oleh, dibuat_pada, dibatalkan, alasan_batal, dibatalkan_oleh, dibatalkan_pada"},
                 {"Tabel": "users", "Primary Key": "id", "Atribut": "nama, username, telepon, password_hash, role (Owner/Admin/Penghuni), penghuni_id (FK, opsional), status_akun, harus_ganti_password, created_at, last_login_at"},
             ],
             hide_index=True,

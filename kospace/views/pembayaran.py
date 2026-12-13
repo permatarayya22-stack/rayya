@@ -342,7 +342,8 @@ def render() -> None:
             if p["dibatalkan"]:
                 st.info(
                     f"Pembayaran ini **dibatalkan** pada {ui.fmt_datetime(p['dibatalkan_pada']) or '-'} "
-                    f"dengan alasan: {p['alasan_batal'] or '—'}. Baris tetap disimpan sebagai jejak audit; "
+                    f"oleh **{p.get('dibatalkan_oleh') or 'sistem'}** dengan alasan: "
+                    f"{p['alasan_batal'] or '—'}. Baris tetap disimpan sebagai jejak audit; "
                     "periode tersebut dapat dibayar ulang."
                 )
             else:

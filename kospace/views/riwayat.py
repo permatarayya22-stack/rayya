@@ -23,7 +23,14 @@ def _tabel_sewa(rows: list[dict], key: str = "") -> None:
             "Durasi": f"{s['durasi']} bln",
             "Harga/bln": ui.rupiah(s["harga_bulanan"]),
             "Dibayar": ui.rupiah(s["total_bayar"]),
-            "Status": "🟢 Aktif" if s["status_sewa"] == "Aktif" else "⚪ Selesai",
+            "Status": (
+                "⚪ Dibatalkan" if s.get("dibatalkan")
+                else ("🟢 Aktif" if s["status_sewa"] == "Aktif" else "⚪ Selesai")
+            ),
+            "Dibuat oleh": s.get("dibuat_oleh") or "—",
+            "Dibatalkan oleh": s.get("dibatalkan_oleh") or "—",
+            "Waktu batal": ui.fmt_datetime(s.get("dibatalkan_pada")) if s.get("dibatalkan_pada") else "—",
+            "Alasan batal": s.get("alasan_batal") or "—",
         }
         for s in rows
     ]
@@ -43,11 +50,46 @@ def _tabel_bayar(rows: list[dict], key: str = "") -> None:
             "Periode": f"{logic.month_label(p['periode_bulan'])} {p['periode_tahun']}",
             "Nominal": ui.rupiah(p["nominal"]),
             "Status": "⚪ Dibatalkan" if p["dibatalkan"] else "🟢 Lunas",
-            "Keterangan": p["alasan_batal"] or "",
+            "Dibuat oleh": p.get("dibuat_oleh") or "—",
+            "Dibatalkan oleh": p.get("dibatalkan_oleh") or "—",
+            "Waktu batal": ui.fmt_datetime(p.get("dibatalkan_pada")) if p.get("dibatalkan_pada") else "—",
+            "Alasan batal": p.get("alasan_batal") or "—",
         }
         for p in rows
     ]
     st.dataframe(data, hide_index=True, width="stretch", key=key or None)
+
+
+def _panel_pembatalan(rows: list[dict]) -> None:
+    """Ringkas seluruh transaksi yang dibatalkan beserta jejak auditnya.
+
+    Kolom yang wajib terlihat (U02 & U06): pembuat transaksi, pembatal,
+    waktu pembatalan, dan alasan pembatalan.
+    """
+    batal = [r for r in rows if r.get("dibatalkan")]
+    if not batal:
+        return
+    st.write("")
+    ui.section(
+        "Transaksi dibatalkan (soft-cancel)",
+        "Baris tidak pernah dihapus: pembuat, pembatal, waktu, dan alasan tetap tersimpan",
+    )
+    st.dataframe(
+        [
+            {
+                "ID": r.get("id_pembayaran") or r.get("id_sewa"),
+                "Kamar": r.get("nomor_kamar") or "—",
+                "Nominal": ui.rupiah(r["nominal"]) if r.get("nominal") else "—",
+                "Dibuat oleh": r.get("dibuat_oleh") or "—",
+                "Dibatalkan oleh": r.get("dibatalkan_oleh") or "—",
+                "Waktu pembatalan": ui.fmt_datetime(r.get("dibatalkan_pada"))
+                if r.get("dibatalkan_pada") else "—",
+                "Alasan": r.get("alasan_batal") or "—",
+            }
+            for r in batal
+        ],
+        hide_index=True, width="stretch",
+    )
 
 
 def render() -> None:
@@ -110,6 +152,8 @@ def render() -> None:
             ui.section("Riwayat pembayaran", "Seluruh transaksi penghuni ini")
             _tabel_bayar(fin["pembayaran"], key=f"riwayat_bayar_orang_{pilih}")
 
+            _panel_pembatalan(fin["sewa"] + fin["pembayaran"])
+
             st.write("")
             ui.section("Tagihan belum lunas", "Periode yang perlu ditindaklanjuti")
             belum = [b for b in fin["tagihan"] if b["status"] != "Lunas"]
@@ -148,8 +192,13 @@ def render() -> None:
             k = db.get_kamar(pilih)
             sewa_kamar = db.sewa_for_kamar(pilih)
             bayar_kamar = db.pembayaran_for_kamar(pilih)
-            total_pendapatan = sum(int(b["nominal"]) for b in bayar_kamar)
-            total_kontrak = sum(int(s["harga_bulanan"]) * int(s["durasi"]) for s in sewa_kamar)
+            total_pendapatan = sum(
+                int(b["nominal"]) for b in bayar_kamar if not b["dibatalkan"]
+            )
+            total_kontrak = sum(
+                int(s["harga_bulanan"]) * int(s["durasi"])
+                for s in sewa_kamar if not s.get("dibatalkan")
+            )
 
             st.markdown(
                 f"""
@@ -184,6 +233,8 @@ def render() -> None:
             ui.section("Riwayat pembayaran kamar", "Seluruh transaksi untuk kamar ini")
             _tabel_bayar(bayar_kamar, key=f"riwayat_bayar_kamar_{pilih}")
 
+            _panel_pembatalan(sewa_kamar + bayar_kamar)
+
     # ------------------------------------------------------------------
     # LINIMASA
     # ------------------------------------------------------------------
@@ -196,8 +247,12 @@ def render() -> None:
             tahun = st.selectbox("Tahun", ["Semua tahun"] + tahun_list, key="linimasa_tahun")
         with f2:
             jenis = st.multiselect(
-                "Jenis peristiwa", ["Sewa mulai", "Sewa selesai", "Pembayaran"],
-                default=["Sewa mulai", "Sewa selesai", "Pembayaran"], key="linimasa_jenis",
+                "Jenis peristiwa",
+                ["Sewa mulai", "Sewa selesai", "Pembayaran",
+                 "Sewa dibatalkan", "Pembayaran dibatalkan"],
+                default=["Sewa mulai", "Sewa selesai", "Pembayaran",
+                         "Sewa dibatalkan", "Pembayaran dibatalkan"],
+                key="linimasa_jenis",
             )
         with f3:
             cari = st.text_input(
@@ -223,6 +278,8 @@ def render() -> None:
                         "Sewa mulai": "🏠 Sewa mulai",
                         "Sewa selesai": "✅ Sewa selesai",
                         "Pembayaran": "💳 Pembayaran",
+                        "Sewa dibatalkan": "⚪ Sewa dibatalkan",
+                        "Pembayaran dibatalkan": "⚪ Pembayaran dibatalkan",
                     }.get(e["jenis"], e["jenis"]),
                     "Keterangan": e["keterangan"],
                     "Nominal": ui.rupiah(e["nominal"]) if e["nominal"] else "—",
@@ -258,6 +315,8 @@ def render() -> None:
                             "Sewa mulai": "🏠",
                             "Sewa selesai": "✅",
                             "Pembayaran": "💳",
+                            "Sewa dibatalkan": "⚪",
+                            "Pembayaran dibatalkan": "⚪",
                         }.get(e["jenis"], "•"),
                         "title": f"{e['jenis']} · {e['keterangan']}",
                         "subtitle": ui.rupiah(e["nominal"]) if e["nominal"] else "",

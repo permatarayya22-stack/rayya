@@ -1,4 +1,12 @@
-"""Portal / Dashboard Penghuni - hanya data milik akun yang sedang masuk."""
+"""Portal / Dashboard Penghuni - hanya data milik akun yang sedang masuk.
+
+Peran **Penghuni** adalah pengguna operasional/layanan: ia boleh mendaftar,
+masuk/keluar, mengganti password sendiri, melihat portal sewa & tagihan
+miliknya, **mencatat pengajuan pembayaran untuk sewanya sendiri**, dan
+mencetak kuitansinya sendiri. Ia TIDAK boleh mengelola data induk (kamar,
+penghuni), memverifikasi akun, membatalkan transaksi, melihat data penghuni
+lain, atau mengunduh ekspor CSV bisnis.
+"""
 
 from __future__ import annotations
 
@@ -16,11 +24,12 @@ _STATUS = {
 
 
 def _sewa_aktif(fin: dict) -> dict | None:
-    aktif = [s for s in fin["sewa"] if s["status_sewa"] == "Aktif"]
+    aktif = [
+        s for s in fin["sewa"]
+        if s["status_sewa"] == "Aktif" and not s.get("dibatalkan")
+    ]
     if aktif:
         return sorted(aktif, key=lambda s: s["tanggal_mulai"], reverse=True)[0]
-    if fin["sewa"]:
-        return sorted(fin["sewa"], key=lambda s: s["tanggal_mulai"], reverse=True)[0]
     return None
 
 
@@ -29,6 +38,15 @@ def _tanggal_lokal(value) -> str:
         return "-"
     teks = ui.fmt_date(value)
     return teks
+
+
+def _periode_belum_bayar(fin: dict, kontrak: dict | None) -> list[dict]:
+    """Periode dalam masa sewa yang belum punya pembayaran aktif."""
+    if not kontrak:
+        return []
+    belum = [b for b in fin["tagihan"] if b["status"] != "Lunas"]
+    urut = sorted(belum, key=lambda b: (b["tahun"], b["bulan"]))
+    return urut
 
 
 def render() -> None:
@@ -40,7 +58,7 @@ def render() -> None:
         ui.page_header("🏡", "Dashboard Penghuni", "Akun belum terhubung ke data penghuni")
         st.warning(
             "Akun Anda sudah aktif, tetapi belum dihubungkan ke data penghuni oleh "
-            "Owner atau Admin. Hubungi pengelola kos untuk mencocokkan data Anda."
+            "Admin. Hubungi pengelola kos untuk mencocokkan data Anda."
         )
         _profil_saya(user)
         return
@@ -48,7 +66,7 @@ def render() -> None:
     orang = db.get_penghuni(id_penghuni)
     if orang is None:
         ui.page_header("🏡", "Dashboard Penghuni", "Data penghuni tidak ditemukan")
-        st.error("Data penghuni untuk akun ini tidak ditemukan. Hubungi Owner atau Admin.")
+        st.error("Data penghuni untuk akun ini tidak ditemukan. Hubungi Admin.")
         return
 
     fin = logic.tenant_financials(id_penghuni)
@@ -127,9 +145,12 @@ def render() -> None:
         else:
             ui.stat_card("Tagihan terdekat", "—", "Semua periode sudah lunas 🎉", "🎉", "green")
         st.caption(
-            "Pembayaran dicatat oleh Owner atau Admin kos. Hubungi pengelola bila "
-            "ada pembayaran yang belum tercatat."
+            "Anda dapat mencatat sendiri pembayaran yang sudah Anda transfer melalui "
+            "formulir di bawah. Admin kos akan memverifikasi kelengkapannya."
         )
+
+    st.write("")
+    _form_pembayaran(kontrak, fin, nama_akun)
 
     st.write("")
     ui.section("Tagihan Anda", "Satu baris untuk setiap bulan masa sewa")
@@ -161,6 +182,7 @@ def render() -> None:
                         "Tanggal": ui.fmt_date(p["tanggal_bayar"]),
                         "Periode": logic.period_label(p["periode_bulan"], p["periode_tahun"]),
                         "Nominal": ui.rupiah(p["nominal"]),
+                        "Dicatat oleh": p.get("dibuat_oleh") or "—",
                         "Status": "⚪ Dibatalkan" if p["dibatalkan"] else "🟢 Lunas",
                     }
                     for p in fin["pembayaran"]
@@ -168,7 +190,7 @@ def render() -> None:
                 hide_index=True, width="stretch",
             )
         else:
-            ui.empty_state("💳", "Belum ada pembayaran", "Pembayaran dicatat oleh pengelola.")
+            ui.empty_state("💳", "Belum ada pembayaran", "Catat pembayaran pertama Anda di atas.")
 
     with right:
         ui.section("Kontrak sewa", "Seluruh riwayat masa huni Anda")
@@ -181,7 +203,10 @@ def render() -> None:
                         "Selesai": ui.fmt_date(s["tanggal_selesai"]),
                         "Durasi": f"{s['durasi']} bln",
                         "Harga/bln": ui.rupiah(s["harga_bulanan"]),
-                        "Status": "🟢 Aktif" if s["status_sewa"] == "Aktif" else "⚪ Selesai",
+                        "Status": (
+                            "⚪ Dibatalkan" if s.get("dibatalkan")
+                            else ("🟢 Aktif" if s["status_sewa"] == "Aktif" else "⚪ Selesai")
+                        ),
                     }
                     for s in fin["sewa"]
                 ],
@@ -191,12 +216,152 @@ def render() -> None:
             ui.empty_state("🏠", "Belum ada kontrak", "Hubungi pengelola kos Anda.")
 
     st.write("")
+    _jejak_saya(fin, nama_akun)
+    st.write("")
+    _cetak_kuitansi(fin, nama_akun)
+
+    st.write("")
     _profil_saya(user)
 
     st.caption(
         "Halaman ini hanya menampilkan data milik akun Anda. Data penghuni lain, "
-        "data kamar, sewa, dan pembayaran tidak dapat diubah dari portal ini."
+        "data kamar, dan data sewa tidak dapat diubah dari portal ini. "
+        "Pembatalan transaksi hanya dapat dilakukan oleh Admin."
     )
+
+
+# ---------------------------------------------------------------------------
+# Pengajuan pembayaran milik sendiri (Penghuni)
+# ---------------------------------------------------------------------------
+def _form_pembayaran(kontrak: dict | None, fin: dict, nama_akun: str) -> None:
+    """Formulir Penghuni mencatat pengajuan pembayaran untuk sewanya sendiri.
+
+    Server-side: `logic.create_pembayaran(..., oleh_penghuni=True)` memeriksa
+    bahwa `id_penghuni` sewa sama dengan `penghuni_id` akun yang sedang masuk.
+    """
+    ui.section("Catat pembayaran saya", "Ajukan pembayaran untuk sewa Anda sendiri")
+    if not kontrak:
+        st.info(
+            "Belum ada kontrak sewa aktif. Formulir pembayaran akan muncul setelah "
+            "Admin membuatkan kontrak sewa untuk Anda."
+        )
+        return
+
+    periode_belum = _periode_belum_bayar(fin, kontrak)
+    if not periode_belum:
+        st.success("Semua periode pada kontrak Anda sudah lunas. Tidak ada yang perlu dibayar.")
+        return
+
+    label_opsi = [
+        f"{b['periode']} · {ui.rupiah(b['nominal'])} · {b['status']}"
+        for b in periode_belum
+    ]
+    with st.expander("➕ Catat pembayaran (periode belum lunas)", expanded=False):
+        with st.form("form_bayar_penghuni", clear_on_submit=False):
+            pilih = st.selectbox("Periode yang dibayar", label_opsi, index=0)
+            nominal = st.number_input(
+                "Nominal transfer (Rp)",
+                min_value=0,
+                value=int(kontrak["harga_bulanan"]),
+                step=50_000,
+                help="Nominal harus sama dengan harga sewa bulanan pada kontrak (B08).",
+            )
+            tanggal = st.date_input(
+                "Tanggal pembayaran",
+                value=date.today(),
+                max_value=date.today(),
+                help="Tidak boleh melebihi tanggal hari ini.",
+            )
+            st.caption(
+                f"Pembayaran dicatat atas nama **{nama_akun}** untuk sewa "
+                f"`{kontrak['id_sewa']}`. Setelah disimpan, Admin dapat memverifikasi "
+                f"dan Anda dapat mencetak kuitansinya."
+            )
+            kirim = st.form_submit_button("Simpan pembayaran", width="stretch")
+
+        if kirim:
+            baris = periode_belum[label_opsi.index(pilih)]
+            try:
+                baru = logic.create_pembayaran(
+                    kontrak["id_sewa"],
+                    baris["bulan"],
+                    baris["tahun"],
+                    tanggal,
+                    nominal,
+                    oleh_penghuni=True,
+                )
+            except auth.AuthorizationError as exc:
+                st.error(f"Ditolak oleh server: {exc}")
+            except logic.BusinessError as exc:
+                st.error(str(exc))
+            except Exception:
+                st.error("Gagal mencatat pembayaran. Coba lagi atau hubungi Admin.")
+            else:
+                ui.flash("success", f"Pembayaran {baru} untuk {baris['periode']} berhasil dicatat.")
+                st.rerun()
+
+
+# ---------------------------------------------------------------------------
+# Jejak audit transaksi milik sendiri
+# ---------------------------------------------------------------------------
+def _jejak_saya(fin: dict, nama_akun: str) -> None:
+    """Tampilkan pembuat, pembatal, waktu, dan alasan pembatalan transaksi sendiri."""
+    dibatalkan_bayar = [p for p in fin["pembayaran"] if p.get("dibatalkan")]
+    dibatalkan_sewa = [s for s in fin["sewa"] if s.get("dibatalkan")]
+    if not dibatalkan_bayar and not dibatalkan_sewa:
+        return
+
+    with st.expander("⚪ Jejak pembatalan transaksi saya (audit)"):
+        st.caption(
+            "Transaksi tidak pernah dihapus. Bila Admin membatalkan sebuah transaksi, "
+            "baris aslinya tetap tersimpan beserta pembuat, pembatal, waktu, dan alasannya."
+        )
+        baris = []
+        for p in dibatalkan_bayar:
+            baris.append(
+                {
+                    "Jenis": "Pembayaran",
+                    "ID": p["id_pembayaran"],
+                    "Periode": logic.period_label(p["periode_bulan"], p["periode_tahun"]),
+                    "Nominal": ui.rupiah(p["nominal"]),
+                    "Dibuat oleh": p.get("dibuat_oleh") or "—",
+                    "Dibatalkan oleh": p.get("dibatalkan_oleh") or "—",
+                    "Waktu pembatalan": ui.fmt_datetime(p.get("dibatalkan_pada")),
+                    "Alasan": p.get("alasan_batal") or "—",
+                }
+            )
+        for s in dibatalkan_sewa:
+            baris.append(
+                {
+                    "Jenis": "Sewa",
+                    "ID": s["id_sewa"],
+                    "Periode": f"{ui.fmt_date(s['tanggal_mulai'])} – {ui.fmt_date(s['tanggal_selesai'])}",
+                    "Nominal": ui.rupiah(int(s["harga_bulanan"]) * int(s["durasi"])),
+                    "Dibuat oleh": s.get("dibuat_oleh") or "—",
+                    "Dibatalkan oleh": s.get("dibatalkan_oleh") or "—",
+                    "Waktu pembatalan": ui.fmt_datetime(s.get("dibatalkan_pada")),
+                    "Alasan": s.get("alasan_batal") or "—",
+                }
+            )
+        st.dataframe(baris, hide_index=True, width="stretch")
+
+
+# ---------------------------------------------------------------------------
+# Cetak kuitansi sendiri
+# ---------------------------------------------------------------------------
+def _cetak_kuitansi(fin: dict, nama_akun: str) -> None:
+    aktif = [p for p in fin["pembayaran"] if not p.get("dibatalkan")]
+    if not aktif:
+        return
+    with st.expander("🧾 Cetak kuitansi pembayaran saya"):
+        opsi = {
+            f"{p['id_pembayaran']} · {logic.period_label(p['periode_bulan'], p['periode_tahun'])} · "
+            f"{ui.rupiah(p['nominal'])}": p
+            for p in sorted(aktif, key=lambda x: x["tanggal_bayar"], reverse=True)
+        }
+        pilih = st.selectbox("Pilih pembayaran", list(opsi.keys()), key="kuitansi_pilih_penghuni")
+        if pilih:
+            ui.kuitansi(opsi[pilih], dicetak_oleh=nama_akun, key=f"ph-{opsi[pilih]['id_pembayaran']}")
 
 
 def _profil_saya(user: dict) -> None:

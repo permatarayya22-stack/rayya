@@ -39,29 +39,66 @@ class BusinessError(Exception):
     """Kesalahan yang ramah dibaca pengguna."""
 
 
+def _aktor() -> str:
+    """Username pelaku saat ini (untuk kolom jejak audit), atau 'sistem'."""
+    nama = db.current_actor()
+    if nama:
+        return nama
+    try:
+        from . import auth
+
+        user = auth.current_user() or {}
+        return str(user.get("username") or "sistem")
+    except Exception:
+        return "sistem"
+
+
+def _waktu_sekarang() -> str:
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
 def _wajib_operasional(aksi: str) -> None:
     """Tolak tindakan tulis di lapisan logika, bukan hanya di tampilan.
 
-    Owner dan Admin boleh mengelola kamar, penghuni, sewa, dan pembayaran.
-    Tanpa sesi (bootstrap/skrip pemeliharaan) pemeriksaan dilewati agar
-    inisialisasi database pertama tetap berjalan.
+    Sejak revisi UAS, HANYA Admin yang boleh menulis data operasional
+    (kamar, penghuni, sewa, pembayaran, pembatalan). Owner bersifat
+    baca-saja. Tanpa sesi (bootstrap/skrip pemeliharaan) pemeriksaan
+    dilewati agar inisialisasi database pertama tetap berjalan.
     """
     try:
         from . import auth
 
         pengguna = auth.current_user()
     except Exception:
-        pengguna = None
-    if pengguna is not None and auth.normalize_role(pengguna.get("role")) not in (
-        auth.ROLE_OWNER,
-        auth.ROLE_ADMIN,
-    ):
-        raise BusinessError(f"{aksi} hanya dapat dilakukan oleh Owner atau Admin.")
+        return
+    if pengguna is None:
+        return
+    peran = auth.normalize_role(pengguna.get("role"))
+    if peran != auth.ROLE_ADMIN:
+        raise BusinessError(
+            f"{aksi} hanya dapat dilakukan oleh Admin. "
+            "Owner bersifat baca-saja (read-only)."
+        )
 
 
 def _wajib_admin(aksi: str) -> None:
-    """Alias lama; tindakan tulis operasional kini Owner + Admin."""
+    """Alias lama; tindakan tulis operasional kini HANYA milik Admin."""
     _wajib_operasional(aksi)
+
+
+def _wajib_penghuni_sendiri(id_penghuni, aksi: str) -> None:
+    """Penghuni hanya boleh menulis data miliknya; Admin bebas."""
+    try:
+        from . import auth
+
+        pengguna = auth.current_user()
+    except Exception:
+        return
+    if pengguna is None:
+        return
+    if auth.normalize_role(pengguna.get("role")) == auth.ROLE_PENGHUNI:
+        if str(pengguna.get("penghuni_id") or "") != str(id_penghuni or ""):
+            raise BusinessError(f"{aksi} hanya dapat dilakukan untuk data Anda sendiri.")
 
 
 # ---------------------------------------------------------------------------
@@ -238,12 +275,16 @@ def _konversi_integrity_error(exc: sqlite3.IntegrityError) -> BusinessError:
 # Status otomatis
 # ---------------------------------------------------------------------------
 def refresh_statuses() -> None:
-    """Selesaikan sewa yang sudah lewat dan sinkronkan status kamar."""
+    """Selesaikan sewa yang sudah lewat dan sinkronkan status kamar.
+
+    Sewa yang dibatalkan (soft-cancel) tidak dihitung sebagai penghuni kamar,
+    sehingga kamar otomatis kembali berstatus 'Tersedia' tanpa menghapus baris.
+    """
     hari_ini = today_iso()
     with db.connection() as conn:
         conn.execute(
             "UPDATE sewa SET status_sewa = 'Selesai' "
-            "WHERE status_sewa = 'Aktif' AND tanggal_selesai < ?",
+            "WHERE status_sewa = 'Aktif' AND dibatalkan = 0 AND tanggal_selesai < ?",
             (hari_ini,),
         )
         conn.execute(
@@ -253,6 +294,7 @@ def refresh_statuses() -> None:
                      SELECT 1 FROM sewa s
                       WHERE s.id_kamar = kamar.id_kamar
                         AND s.status_sewa = 'Aktif'
+                        AND s.dibatalkan = 0
                         AND s.tanggal_mulai <= ? AND s.tanggal_selesai >= ?
                    ) THEN 'Ditempati' ELSE 'Tersedia' END
             """,
@@ -261,10 +303,15 @@ def refresh_statuses() -> None:
 
 
 def bootstrap() -> None:
+    """Siapkan database: skema, seed kamar, lalu seed simulasi bila kosong."""
     db.init_db()
     if db.get_meta("initialized") is None:
         seed_demo()
         db.set_meta("initialized", "1")
+    else:
+        # Streamlit Community Cloud menghapus penyimpanan lokal saat restart,
+        # jadi pastikan data simulasi selalu tersedia agar aplikasi tidak kosong.
+        pastikan_data_simulasi()
     refresh_statuses()
 
 
@@ -457,10 +504,11 @@ def create_sewa(id_penghuni, id_kamar, tanggal_mulai, tanggal_selesai, harga_bul
             status = "Aktif" if end >= date.today() else "Selesai"
             conn.execute(
                 "INSERT INTO sewa (id_sewa, id_penghuni, id_kamar, tanggal_mulai, "
-                "tanggal_selesai, durasi, harga_bulanan, status_sewa) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "tanggal_selesai, durasi, harga_bulanan, status_sewa, "
+                "dibuat_oleh, dibuat_pada) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (new_id, id_penghuni, id_kamar, start.isoformat(), end.isoformat(),
-                 durasi_final, harga, status),
+                 durasi_final, harga, status, _aktor(), _waktu_sekarang()),
             )
             db.log(
                 conn, "Tambah", "Sewa",
@@ -591,18 +639,82 @@ def delete_sewa(id_sewa) -> None:
         if jumlah:
             raise BusinessError(
                 f"Sewa {id_sewa} tidak bisa dihapus karena sudah memiliki {jumlah} "
-                "pembayaran. Hapus pembayaran terlebih dahulu jika memang salah catat."
+                "pembayaran. Gunakan pembatalan transaksi (soft-cancel) agar jejak "
+                "audit tetap tersimpan."
             )
         conn.execute("DELETE FROM sewa WHERE id_sewa = ?", (id_sewa,))
         db.log(conn, "Hapus", "Sewa", f"{id_sewa} · {sewa['tanggal_mulai']} s.d. {sewa['tanggal_selesai']}")
     refresh_statuses()
 
 
+def cancel_sewa(id_sewa, alasan) -> dict:
+    """Batalkan sewa TANPA menghapus barisnya (soft-cancel, U02 & U06).
+
+    Yang disimpan saat pembatalan:
+      - siapa yang membatalkan (`dibatalkan_oleh`)
+      - kapan dibatalkan     (`dibatalkan_pada`)
+      - mengapa dibatalkan   (`alasan_batal`, wajib diisi)
+
+    Baris sewa tetap ada sehingga riwayat dan angka laporan dapat ditelusuri.
+    Kamar otomatis kembali berstatus 'Tersedia' karena `refresh_statuses()`
+    mengabaikan sewa yang `dibatalkan = 1`.
+    """
+    _wajib_operasional("Membatalkan sewa")
+    alasan_teks = _teks_wajib(alasan, "Alasan pembatalan", 200)
+    with db.connection() as conn:
+        sewa = _pastikan_ada(conn, "sewa", "id_sewa", id_sewa, "Sewa")
+        if sewa["dibatalkan"]:
+            raise BusinessError(f"Sewa {id_sewa} sudah dibatalkan sebelumnya.")
+        aktif_bayar = conn.execute(
+            "SELECT COUNT(*) FROM pembayaran WHERE id_sewa = ? AND dibatalkan = 0",
+            (id_sewa,),
+        ).fetchone()[0]
+        if aktif_bayar:
+            raise BusinessError(
+                f"Sewa {id_sewa} masih memiliki {aktif_bayar} pembayaran aktif. "
+                "Batalkan pembayarannya lebih dulu agar jejak keuangannya konsisten."
+            )
+        conn.execute(
+            "UPDATE sewa SET dibatalkan = 1, alasan_batal = ?, "
+            "dibatalkan_oleh = ?, dibatalkan_pada = ? WHERE id_sewa = ?",
+            (alasan_teks, _aktor(), _waktu_sekarang(), id_sewa),
+        )
+        db.log(
+            conn, "Batal", "Sewa",
+            f"{id_sewa} dibatalkan: {alasan_teks}",
+        )
+    refresh_statuses()
+    kamar = db.fetch_one(
+        """
+        SELECT k.nomor_kamar, k.status FROM sewa s
+          JOIN kamar k ON k.id_kamar = s.id_kamar WHERE s.id_sewa = ?
+        """,
+        (id_sewa,),
+    ) or {}
+    return {
+        "id_sewa": id_sewa,
+        "alasan": alasan_teks,
+        "dibatalkan_oleh": _aktor(),
+        "kamar": kamar.get("nomor_kamar"),
+        "status_kamar": kamar.get("status"),
+    }
+
+
 # ---------------------------------------------------------------------------
 # Pembayaran
 # ---------------------------------------------------------------------------
-def create_pembayaran(id_sewa, periode_bulan, periode_tahun, tanggal_bayar, nominal) -> str:
-    _wajib_operasional("Mencatat pembayaran")
+def create_pembayaran(id_sewa, periode_bulan, periode_tahun, tanggal_bayar, nominal,
+                      oleh_penghuni: bool = False) -> str:
+    """Catat pembayaran sewa.
+
+    `oleh_penghuni=True` dipakai portal Penghuni: hanya boleh untuk sewa
+    miliknya sendiri. Admin boleh mencatat untuk sewa mana pun.
+    """
+    if oleh_penghuni:
+        sewa_cek = db.get_sewa(id_sewa) or {}
+        _wajib_penghuni_sendiri(sewa_cek.get("id_penghuni"), "Mencatat pembayaran")
+    else:
+        _wajib_operasional("Mencatat pembayaran")
     try:
         bulan = int(periode_bulan)
         tahun = int(periode_tahun)
@@ -624,6 +736,10 @@ def create_pembayaran(id_sewa, periode_bulan, periode_tahun, tanggal_bayar, nomi
     try:
         with db.connection() as conn:
             sewa = _pastikan_ada(conn, "sewa", "id_sewa", id_sewa, "Sewa")
+            if sewa["dibatalkan"]:
+                raise BusinessError(
+                    f"Sewa {id_sewa} sudah dibatalkan sehingga tidak dapat dibayar."
+                )
             start = parse_date(sewa["tanggal_mulai"])
             end = parse_date(sewa["tanggal_selesai"])
             if not ((start.year, start.month) <= (tahun, bulan) <= (end.year, end.month)):
@@ -650,9 +766,11 @@ def create_pembayaran(id_sewa, periode_bulan, periode_tahun, tanggal_bayar, nomi
             new_id = db.next_id(conn, "pembayaran", "id_pembayaran", "BY")
             conn.execute(
                 "INSERT INTO pembayaran (id_pembayaran, id_sewa, periode_bulan, "
-                "periode_tahun, tanggal_bayar, nominal, status_pembayaran) "
-                "VALUES (?, ?, ?, ?, ?, ?, 'Lunas')",
-                (new_id, id_sewa, bulan, tahun, tanggal.isoformat(), nominal_int),
+                "periode_tahun, tanggal_bayar, nominal, status_pembayaran, "
+                "dibuat_oleh, dibuat_pada) "
+                "VALUES (?, ?, ?, ?, ?, ?, 'Lunas', ?, ?)",
+                (new_id, id_sewa, bulan, tahun, tanggal.isoformat(), nominal_int,
+                 _aktor(), _waktu_sekarang()),
             )
             db.log(
                 conn, "Bayar", "Pembayaran",
@@ -664,22 +782,25 @@ def create_pembayaran(id_sewa, periode_bulan, periode_tahun, tanggal_bayar, nomi
     return new_id
 
 
-def cancel_pembayaran(id_pembayaran, alasan) -> None:
+def cancel_pembayaran(id_pembayaran, alasan) -> dict:
+    """Batalkan pembayaran TANPA menghapus barisnya (soft-cancel, U02 & U06).
+
+    Menyimpan: pembuat transaksi asli (`dibuat_oleh`), pembatal
+    (`dibatalkan_oleh`), waktu pembatalan (`dibatalkan_pada`), dan alasan
+    wajib (`alasan_batal`). Nominal pembayaran yang dibatalkan otomatis
+    dikeluarkan dari seluruh perhitungan pendapatan.
+    """
     _wajib_operasional("Membatalkan pembayaran")
-    """Batalkan pembayaran tanpa menghapus jejaknya (P10)."""
     alasan_teks = _teks_wajib(alasan, "Alasan pembatalan", 200)
     with db.connection() as conn:
         bayar = _pastikan_ada(conn, "pembayaran", "id_pembayaran", id_pembayaran, "Pembayaran")
         if bayar["dibatalkan"]:
             raise BusinessError(f"Pembayaran {id_pembayaran} sudah dibatalkan sebelumnya.")
+        pembatal = _aktor()
         conn.execute(
             "UPDATE pembayaran SET dibatalkan = 1, alasan_batal = ?, "
-            "dibatalkan_pada = ? WHERE id_pembayaran = ?",
-            (
-                alasan_teks,
-                datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                id_pembayaran,
-            ),
+            "dibatalkan_oleh = ?, dibatalkan_pada = ? WHERE id_pembayaran = ?",
+            (alasan_teks, pembatal, _waktu_sekarang(), id_pembayaran),
         )
         db.log(
             conn, "Batal", "Pembayaran",
@@ -687,17 +808,29 @@ def cancel_pembayaran(id_pembayaran, alasan) -> None:
             f"{month_label(bayar['periode_bulan'])} {bayar['periode_tahun']} "
             f"dibatalkan: {alasan_teks}",
         )
+    return {
+        "id_pembayaran": id_pembayaran,
+        "alasan": alasan_teks,
+        "dibuat_oleh": bayar.get("dibuat_oleh"),
+        "dibatalkan_oleh": pembatal,
+    }
 
 
 # ---------------------------------------------------------------------------
 # Tagihan, status pembayaran, dan ringkasan
 # ---------------------------------------------------------------------------
 def build_bills() -> list[dict]:
-    """Bangun seluruh periode sewa beserta status pembayarannya."""
+    """Bangun seluruh periode sewa beserta status pembayarannya.
+
+    Sewa yang dibatalkan (soft-cancel) tidak menghasilkan tagihan apa pun,
+    sehingga tidak muncul sebagai tunggakan palsu pada laporan.
+    """
     hari_ini = date.today()
     pay_map = db.payments_map()
     hasil: list[dict] = []
     for sewa in db.list_sewa():
+        if sewa.get("dibatalkan"):
+            continue
         start = parse_date(sewa["tanggal_mulai"])
         end = parse_date(sewa["tanggal_selesai"])
         for tahun, bulan in month_range(start, end):
@@ -811,87 +944,292 @@ def room_type_breakdown() -> list[dict]:
     return hasil
 
 
-def dashboard_metrics(bulan: int | None = None, tahun: int | None = None) -> dict:
+def _periode_sebelumnya(bulan: int, tahun: int) -> tuple[int, int]:
+    """Periode pembanding SETARA: bulan penuh tepat sebelum periode terpilih.
+
+    Aturan (U09): periode terpilih selalu dibandingkan dengan bulan penuh
+    sebelumnya, mis. Desember 2026 vs November 2026, Januari 2027 vs
+    Desember 2026. Karena periode terpilih juga dihitung sebagai bulan penuh,
+    panjang kedua rentang selalu sama sehingga persentasenya adil.
+    """
+    if bulan == 1:
+        return 12, tahun - 1
+    return bulan - 1, tahun
+
+
+def _rentang_bulan(bulan: int, tahun: int) -> tuple[date, date]:
+    """Tanggal pertama dan terakhir pada sebuah periode bulan."""
+    awal = date(tahun, bulan, 1)
+    akhir = date(tahun, bulan, calendar.monthrange(tahun, bulan)[1])
+    return awal, akhir
+
+
+def _persen(naik: int | float, dasar: int | float) -> float | None:
+    """Pertumbuhan relatif, aman dari pembagian nol.
+
+    Mengembalikan None bila pembanding kosong/nol agar UI menampilkan
+    "Belum ada data pembanding" alih-alih persentase yang mengarang.
+    """
+    if not dasar:
+        return None
+    return (naik - dasar) / dasar * 100
+
+
+def rekap_bisnis(bulan: int | None = None, tahun: int | None = None) -> dict:
+    """SATU sumber angka untuk dashboard DAN ekspor CSV (U11).
+
+    Semua angka pada kartu KPI, grafik, tabel rincian, dan berkas CSV
+    dihitung dari fungsi ini saja, sehingga nilainya dijamin identik.
+    Transaksi yang dibatalkan (`dibatalkan = 1`) selalu dikecualikan dari
+    pendapatan dan hitungan transaksi aktif.
+
+    Istilah periode:
+      - KPI PERIODE     : berubah mengikuti filter bulan/tahun.
+      - KPI KONDISI KINI: menggambarkan keadaan hari ini, tidak terpengaruh
+                          filter periode (okupansi & tagihan menunggak).
+    """
     hari_ini = date.today()
-    periode_bulan = int(bulan or hari_ini.month)
-    periode_tahun = int(tahun or hari_ini.year)
+    p_bulan = int(bulan or hari_ini.month)
+    p_tahun = int(tahun or hari_ini.year)
+    awal, akhir = _rentang_bulan(p_bulan, p_tahun)
+    b_bulan, b_tahun = _periode_sebelumnya(p_bulan, p_tahun)
+    b_awal, b_akhir = _rentang_bulan(b_bulan, b_tahun)
+
     kamar = db.list_kamar()
     penghuni = db.list_penghuni()
-    sewa = db.list_sewa()
-    pembayaran = [p for p in db.list_pembayaran() if not p["dibatalkan"]]
-    bills = build_bills()
+    sewa_semua = db.list_sewa()
+    bayar_semua = db.list_pembayaran()
 
+    # --- Populasi dasar -----------------------------------------------------
+    sewa_aktif = [s for s in sewa_semua if s["status_sewa"] == "Aktif" and not s["dibatalkan"]]
+    sewa_batal = [s for s in sewa_semua if s["dibatalkan"]]
+    bayar_aktif = [p for p in bayar_semua if not p["dibatalkan"]]
+    bayar_batal = [p for p in bayar_semua if p["dibatalkan"]]
+
+    def _tanggal_bayar(p: dict) -> date:
+        return parse_date(p["tanggal_bayar"])
+
+    # --- KPI PERIODE (mengikuti filter) -------------------------------------
+    pada_periode = [p for p in bayar_aktif if awal <= _tanggal_bayar(p) <= akhir]
+    pada_pembanding = [p for p in bayar_aktif if b_awal <= _tanggal_bayar(p) <= b_akhir]
+    pendapatan_periode = sum(int(p["nominal"]) for p in pada_periode)
+    pendapatan_pembanding = sum(int(p["nominal"]) for p in pada_pembanding)
+
+    sewa_baru_periode = [
+        s for s in sewa_semua
+        if not s["dibatalkan"] and awal <= parse_date(s["tanggal_mulai"]) <= akhir
+    ]
+    sewa_baru_pembanding = [
+        s for s in sewa_semua
+        if not s["dibatalkan"] and b_awal <= parse_date(s["tanggal_mulai"]) <= b_akhir
+    ]
+
+    # --- KPI KONDISI KINI (tidak terpengaruh filter) ------------------------
     total_kamar = len(kamar)
     ditempati = sum(1 for k in kamar if k["status"] == "Ditempati")
     tersedia = total_kamar - ditempati
+    okupansi = (ditempati / total_kamar * 100) if total_kamar else 0.0
 
-    aktif = [s for s in sewa if s["status_sewa"] == "Aktif"]
-    selesai = [s for s in sewa if s["status_sewa"] == "Selesai"]
-
-    pada_periode = [
-        p for p in pembayaran
-        if (parse_date(p["tanggal_bayar"]).year, parse_date(p["tanggal_bayar"]).month)
-        == (periode_tahun, periode_bulan)
-    ]
-    penerimaan_periode = sum(int(p["nominal"]) for p in pada_periode)
-    transaksi_periode = len(pada_periode)
-    telat = [b for b in bills if b["status"] == "Terlambat"]
-    belum = [b for b in bills if b["status"] != "Lunas"]
-    jatuh_tempo = sorted(
-        [b for b in belum],
-        key=lambda b: (b["status"] != "Terlambat", b["jatuh_tempo"], b["id_sewa"]),
-    )
-
-    progres = {}
-    for s in aktif:
-        progres[s["id_sewa"]] = payment_progress(s["id_sewa"])
-
-    # Ringkasan keuangan menyeluruh (Owner) & pendaftaran akun (Admin).
-    total_diterima = sum(int(p["nominal"]) for p in pembayaran)
-    nilai_kontrak = sum(int(s["harga_bulanan"]) * int(s["durasi"]) for s in sewa)
-    try:
-        from . import auth as _auth
-
-        pending_registrations = _auth.pending_registrations()
-    except Exception:
-        pending_registrations = []
+    bills = build_bills()
+    tagihan_terlambat = [b for b in bills if b["status"] == "Terlambat"]
+    tagihan_belum = [b for b in bills if b["status"] != "Lunas"]
+    menunggu_verifikasi = 0
     try:
         from . import users as _users
 
-        pending_akun = _users.count_pending()
+        menunggu_verifikasi = _users.count_pending()
     except Exception:
-        pending_akun = len(pending_registrations)
+        menunggu_verifikasi = 0
+
+    # --- Daftar prioritas tindak lanjut (U10) -------------------------------
+    prioritas: list[dict] = []
+    for b in tagihan_terlambat:
+        prioritas.append(
+            {
+                "Prioritas": "1 · Segera",
+                "Jenis": "Tagihan terlambat",
+                "Objek": f"{b['nomor_kamar']} · {b['nama']}",
+                "Keterangan": f"Periode {b['periode']} · {b['hari_telat']} hari terlambat",
+                "Nilai": int(b["nominal"]),
+                "Urut": b["hari_telat"],
+            }
+        )
+    for k in kamar:
+        if k["status"] == "Tersedia":
+            kosong_sejak = k.get("tanggal_kosong_sejak")
+            hari = 0
+            if kosong_sejak:
+                try:
+                    hari = (hari_ini - parse_date(kosong_sejak)).days
+                except BusinessError:
+                    hari = 0
+            prioritas.append(
+                {
+                    "Prioritas": "2 · Perlu tindakan",
+                    "Jenis": "Kamar kosong",
+                    "Objek": f"{k['nomor_kamar']} · {k['tipe']}",
+                    "Keterangan": (
+                        f"Kosong {hari} hari" if hari else "Belum ada penyewa aktif"
+                    ),
+                    "Nilai": int(k["harga_bulanan"]),
+                    "Urut": hari,
+                }
+            )
+    prioritas.sort(key=lambda r: (r["Prioritas"], -r["Urut"], -r["Nilai"]))
+
+    # --- Rincian per kamar (dipakai tabel & CSV) ----------------------------
+    rincian_kamar: list[dict] = []
+    for k in sorted(kamar, key=lambda r: r["nomor_kamar"]):
+        pendapatan_kamar = sum(
+            int(p["nominal"])
+            for p in pada_periode
+            if p["id_kamar"] == k["id_kamar"]
+        )
+        rincian_kamar.append(
+            {
+                "Kamar": k["nomor_kamar"],
+                "Tipe": k["tipe"],
+                "Status": k["status"],
+                "Penghuni": k.get("penghuni_aktif") or "-",
+                "Harga Bulanan": int(k["harga_bulanan"]),
+                "Pendapatan Periode": pendapatan_kamar,
+            }
+        )
+
+    # --- Deret 6 bulan untuk grafik 2D --------------------------------------
+    deret = revenue_series(6, p_bulan, p_tahun)
 
     return {
-        "total_diterima": total_diterima,
-        "nilai_kontrak": nilai_kontrak,
-        "pending_registrations": pending_registrations,
-        "pending_akun": pending_akun,
+        # periode
+        "periode_bulan": p_bulan,
+        "periode_tahun": p_tahun,
+        "periode_label": period_label(p_bulan, p_tahun),
+        "periode_awal": awal.isoformat(),
+        "periode_akhir": akhir.isoformat(),
+        "pembanding_bulan": b_bulan,
+        "pembanding_tahun": b_tahun,
+        "pembanding_label": period_label(b_bulan, b_tahun),
+        "pembanding_awal": b_awal.isoformat(),
+        "pembanding_akhir": b_akhir.isoformat(),
+        # KPI periode
+        "pendapatan_periode": pendapatan_periode,
+        "pendapatan_pembanding": pendapatan_pembanding,
+        "pertumbuhan_pendapatan": _persen(pendapatan_periode, pendapatan_pembanding),
+        "transaksi_periode": len(pada_periode),
+        "transaksi_pembanding": len(pada_pembanding),
+        "sewa_baru_periode": len(sewa_baru_periode),
+        "sewa_baru_pembanding": len(sewa_baru_pembanding),
+        "pertumbuhan_sewa": _persen(len(sewa_baru_periode), len(sewa_baru_pembanding)),
+        # KPI kondisi kini
         "total_kamar": total_kamar,
-        "tersedia": tersedia,
         "ditempati": ditempati,
-        "okupansi": (ditempati / total_kamar * 100) if total_kamar else 0,
+        "tersedia": tersedia,
+        "okupansi": okupansi,
+        "tagihan_terlambat": len(tagihan_terlambat),
+        "nominal_terlambat": sum(int(b["nominal"]) for b in tagihan_terlambat),
+        "tagihan_belum": len(tagihan_belum),
+        "nominal_belum": sum(int(b["nominal"]) for b in tagihan_belum),
+        "menunggu_verifikasi": menunggu_verifikasi,
+        # total
+        "total_diterima": sum(int(p["nominal"]) for p in bayar_aktif),
+        "sewa_aktif": len(sewa_aktif),
+        "sewa_selesai": sum(1 for s in sewa_semua if s["status_sewa"] == "Selesai" and not s["dibatalkan"]),
         "total_penghuni": len(penghuni),
         "penghuni_aktif": sum(1 for p in penghuni if p["kamar_aktif"]),
-        "sewa_aktif": len(aktif),
-        "sewa_selesai": len(selesai),
-        "penerimaan_periode": penerimaan_periode,
-        "transaksi_periode": transaksi_periode,
-        "periode_bulan": periode_bulan,
-        "periode_tahun": periode_tahun,
-        "tunggakan_count": len(telat),
-        "tunggakan_nominal": sum(int(b["nominal"]) for b in telat),
-        "belum_bayar_count": len(belum),
-        "belum_bayar_nominal": sum(int(b["nominal"]) for b in belum),
-        "jatuh_tempo": jatuh_tempo,
-        "recent_payments": pembayaran[:6],
-        "active_rentals": aktif,
-        "progress": progres,
-        "revenue": revenue_series(6, periode_bulan, periode_tahun),
+        # pembatalan (jejak audit)
+        "jumlah_batal_bayar": len(bayar_batal),
+        "nominal_batal_bayar": sum(int(p["nominal"]) for p in bayar_batal),
+        "jumlah_batal_sewa": len(sewa_batal),
+        # daftar
+        "prioritas": prioritas,
+        "rincian_kamar": rincian_kamar,
+        "revenue": deret,
         "breakdown": room_type_breakdown(),
+        "jatuh_tempo": sorted(
+            tagihan_belum,
+            key=lambda b: (b["status"] != "Terlambat", b["jatuh_tempo"], b["id_sewa"]),
+        ),
+        "recent_payments": bayar_aktif[:6],
+        "active_rentals": sewa_aktif,
         "logs": db.list_log(8),
         "is_demo": db.get_meta("demo_data") == "1",
+        "dihitung_pada": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
     }
+
+
+def rekap_csv_rows(rekap: dict) -> list[dict]:
+    """Baris CSV yang dibangun DARI `rekap_bisnis()` yang sama (U11).
+
+    Karena bersumber dari objek rekap yang sama dengan dashboard, angka pada
+    berkas unduhan dijamin 100% sama dengan yang tampil di layar.
+    """
+    baris: list[dict] = [
+        {"Bagian": "Periode", "Keterangan": "Periode analisis", "Nilai": rekap["periode_label"]},
+        {"Bagian": "Periode", "Keterangan": "Periode pembanding", "Nilai": rekap["pembanding_label"]},
+        {"Bagian": "KPI Periode", "Keterangan": "Pendapatan diterima (Rp)",
+         "Nilai": rekap["pendapatan_periode"]},
+        {"Bagian": "KPI Periode", "Keterangan": "Jumlah transaksi pembayaran",
+         "Nilai": rekap["transaksi_periode"]},
+        {"Bagian": "KPI Periode", "Keterangan": "Sewa baru aktif",
+         "Nilai": rekap["sewa_baru_periode"]},
+        {"Bagian": "Pembanding", "Keterangan": f"Pendapatan {rekap['pembanding_label']} (Rp)",
+         "Nilai": rekap["pendapatan_pembanding"]},
+        {"Bagian": "Pembanding", "Keterangan": f"Transaksi {rekap['pembanding_label']}",
+         "Nilai": rekap["transaksi_pembanding"]},
+        {"Bagian": "Pembanding", "Keterangan": f"Sewa baru {rekap['pembanding_label']}",
+         "Nilai": rekap["sewa_baru_pembanding"]},
+        {"Bagian": "KPI Kondisi Kini", "Keterangan": "Okupansi (%)",
+         "Nilai": round(rekap["okupansi"], 2)},
+        {"Bagian": "KPI Kondisi Kini", "Keterangan": "Kamar ditempati",
+         "Nilai": rekap["ditempati"]},
+        {"Bagian": "KPI Kondisi Kini", "Keterangan": "Kamar tersedia",
+         "Nilai": rekap["tersedia"]},
+        {"Bagian": "KPI Kondisi Kini", "Keterangan": "Tagihan terlambat (jumlah)",
+         "Nilai": rekap["tagihan_terlambat"]},
+        {"Bagian": "KPI Kondisi Kini", "Keterangan": "Tagihan terlambat (Rp)",
+         "Nilai": rekap["nominal_terlambat"]},
+        {"Bagian": "KPI Kondisi Kini", "Keterangan": "Akun menunggu verifikasi",
+         "Nilai": rekap["menunggu_verifikasi"]},
+        {"Bagian": "Pembatalan", "Keterangan": "Pembayaran dibatalkan (jumlah)",
+         "Nilai": rekap["jumlah_batal_bayar"]},
+        {"Bagian": "Pembatalan", "Keterangan": "Pembayaran dibatalkan (Rp)",
+         "Nilai": rekap["nominal_batal_bayar"]},
+        {"Bagian": "Pembatalan", "Keterangan": "Sewa dibatalkan (jumlah)",
+         "Nilai": rekap["jumlah_batal_sewa"]},
+    ]
+    for r in rekap["rincian_kamar"]:
+        baris.append(
+            {
+                "Bagian": "Rincian Kamar",
+                "Keterangan": f"{r['Kamar']} · {r['Tipe']} · {r['Status']} · {r['Penghuni']}",
+                "Nilai": r["Pendapatan Periode"],
+            }
+        )
+    return baris
+
+
+def dashboard_metrics(bulan: int | None = None, tahun: int | None = None) -> dict:
+    """Kompatibilitas: seluruh angka kini berasal dari `rekap_bisnis()`."""
+    rekap = rekap_bisnis(bulan, tahun)
+    rekap.update(
+        {
+            "pending_registrations": [],
+            "pending_akun": rekap["menunggu_verifikasi"],
+            "tunggakan_count": rekap["tagihan_terlambat"],
+            "tunggakan_nominal": rekap["nominal_terlambat"],
+            "belum_bayar_count": rekap["tagihan_belum"],
+            "belum_bayar_nominal": rekap["nominal_belum"],
+            "nilai_kontrak": sum(
+                int(s["harga_bulanan"]) * int(s["durasi"])
+                for s in db.list_sewa()
+                if not s["dibatalkan"]
+            ),
+            "progress": {
+                s["id_sewa"]: payment_progress(s["id_sewa"]) for s in rekap["active_rentals"]
+            },
+        }
+    )
+    return rekap
 
 
 def tenant_financials(id_penghuni: str) -> dict:
@@ -929,6 +1267,22 @@ def room_financials(id_kamar: str) -> dict:
 def timeline_events() -> list[dict]:
     events: list[dict] = []
     for s in db.list_sewa():
+        if s.get("dibatalkan"):
+            # Pembatalan sewa tetap muncul sebagai peristiwa agar jejak audit
+            # lengkap: siapa membatalkan, kapan, dan mengapa.
+            events.append(
+                {
+                    "tanggal": (s.get("dibatalkan_pada") or s["tanggal_mulai"])[:10],
+                    "jenis": "Sewa dibatalkan",
+                    "keterangan": (
+                        f"{s['id_sewa']} · {s['nama']} · kamar {s['nomor_kamar']} · "
+                        f"oleh {s.get('dibatalkan_oleh') or 'sistem'}: {s.get('alasan_batal') or '-'}"
+                    ),
+                    "nominal": 0,
+                    "id": s["id_sewa"],
+                }
+            )
+            continue
         events.append(
             {
                 "tanggal": s["tanggal_mulai"],
@@ -950,6 +1304,19 @@ def timeline_events() -> list[dict]:
             )
     for p in db.list_pembayaran():
         if p["dibatalkan"]:
+            events.append(
+                {
+                    "tanggal": (p.get("dibatalkan_pada") or p["tanggal_bayar"])[:10],
+                    "jenis": "Pembayaran dibatalkan",
+                    "keterangan": (
+                        f"{p['id_pembayaran']} · {p['nama']} · {p['nomor_kamar']} · "
+                        f"periode {month_label(p['periode_bulan'])} {p['periode_tahun']} · "
+                        f"oleh {p.get('dibatalkan_oleh') or 'sistem'}: {p.get('alasan_batal') or '-'}"
+                    ),
+                    "nominal": 0,
+                    "id": p["id_pembayaran"],
+                }
+            )
             continue
         events.append(
             {
@@ -997,9 +1364,26 @@ def _pastikan_kamar_standar(conn: sqlite3.Connection) -> None:
 
 
 def seed_demo() -> None:
-    """Muat data contoh yang realistis (relatif terhadap tanggal hari ini)."""
-    _wajib_admin("Memuat data contoh")
+    """Muat simulasi data 100% fiktif untuk 3 periode (Okt-Des 2026).
+
+    Dirancang agar dashboard Owner punya bahan uji yang lengkap:
+      - kamar terisi & kamar kosong,
+      - sewa aktif dan sewa selesai,
+      - pembayaran aktif pada 3 periode (Okt, Nov, Des 2026),
+      - 2 transaksi DIBATALKAN lengkap dengan alasan + jejak pembatalan,
+      - tagihan terlambat & belum dibayar (prioritas tindak lanjut),
+      - 1 akun penghuni menunggu verifikasi.
+
+    Semua nama, nomor telepon, dan alamat adalah fiktif (bukan data pribadi).
+    """
+    _wajib_admin("Memuat data simulasi")
     hari_ini = date.today()
+
+    # Simulasi dijangkar ke Okt-Des 2026 sesuai spesifikasi UAS.
+    thn, bln_akhir = 2026, 12
+    periode = [(thn, 10), (thn, 11), (thn, 12)]
+    awal_sim = date(thn, 10, 1)
+
     with db.connection() as conn:
         conn.execute("DELETE FROM pembayaran")
         conn.execute("DELETE FROM sewa")
@@ -1011,12 +1395,14 @@ def seed_demo() -> None:
         kamar = {row["nomor_kamar"]: dict(row) for row in kamar_rows}
 
         penghuni = [
-            ("Salsabila Putri", "081234567801", "081298765401", "Jl. Melati No. 12, Bandung"),
-            ("Nadia Rahma", "081234567802", "081298765402", "Jl. Kenanga No. 8, Bandung"),
-            ("Intan Permata", "081234567803", "081298765403", "Jl. Anggrek No. 21, Cimahi"),
-            ("Rani Anggraini", "081234567804", "081298765404", "Jl. Dahlia No. 5, Bandung"),
-            ("Zahra Aulia", "081234567805", "081298765405", "Jl. Mawar No. 17, Bandung Barat"),
-            ("Melati Ayu", "081234567806", "081298765406", "Jl. Cempaka No. 3, Bandung"),
+            ("Salsabila Putri", "081200000001", "081300000001", "Jl. Melati No. 12, Bandung"),
+            ("Nadia Rahma", "081200000002", "081300000002", "Jl. Kenanga No. 8, Bandung"),
+            ("Intan Permata", "081200000003", "081300000003", "Jl. Anggrek No. 21, Cimahi"),
+            ("Rani Anggraini", "081200000004", "081300000004", "Jl. Dahlia No. 5, Bandung"),
+            ("Zahra Aulia", "081200000005", "081300000005", "Jl. Mawar No. 17, Bandung Barat"),
+            ("Melati Ayu", "081200000006", "081300000006", "Jl. Cempaka No. 3, Bandung"),
+            ("Kirana Dewi", "081200000007", "081300000007", "Jl. Flamboyan No. 9, Bandung"),
+            ("Anindya Sari", "081200000008", "081300000008", "Jl. Teratai No. 2, Cimahi"),
         ]
         ids_penghuni = []
         for index, (nama, telepon, ortu, alamat) in enumerate(penghuni, start=1):
@@ -1028,55 +1414,118 @@ def seed_demo() -> None:
             )
             ids_penghuni.append(pid)
 
-        # (penghuni, kamar, offset mulai bulan, durasi, bayar_bulan_ini, bulan_dilewati)
+        # (penghuni, kamar, mulai, durasi_bulan, periode_dibayar, periode_dilewati)
+        # `periode_dibayar` berisi indeks 0..2 untuk Okt/Nov/Des 2026.
+        # Sengaja dirancang menanjak agar tren Desember > November > Oktober
+        # sehingga dashboard punya cerita bisnis yang jelas.
         rencana = [
-            (ids_penghuni[0], "A01", -2, 12, True, set()),
-            (ids_penghuni[1], "A02", -5, 6, False, set()),
-            (ids_penghuni[2], "B01", -1, 12, True, set()),
-            (ids_penghuni[3], "B02", -10, 3, False, set()),
-            (ids_penghuni[4], "C01", -3, 6, False, {tuple(_first_of_month(-1).timetuple()[:2])}),
-            (ids_penghuni[5], "C02", 0, 6, True, set()),
+            # Sewa jangka panjang, lunas penuh 3 periode.
+            (ids_penghuni[0], "A01", date(2026, 8, 1), 12, {0, 1, 2}, set()),
+            (ids_penghuni[1], "A02", date(2026, 7, 1), 12, {0, 1, 2}, set()),
+            (ids_penghuni[2], "B01", date(2026, 9, 1), 12, {0, 1, 2}, set()),
+            (ids_penghuni[3], "B03", date(2026, 10, 1), 12, {0, 1, 2}, set()),
+            # Masuk November, lunas Nov & Des -> sewa baru November.
+            (ids_penghuni[4], "C01", date(2026, 11, 1), 12, {1, 2}, set()),
+            # Menunggak: Oktober sengaja dilewati -> tagihan TERLAMBAT.
+            (ids_penghuni[5], "C02", date(2026, 8, 1), 12, {1, 2}, {0}),
+            # Masuk Desember, lunas Des -> sewa baru Desember (KPI periode naik).
+            (ids_penghuni[6], "B05", date(2026, 12, 1), 12, {2}, set()),
+            # Masuk November (Tipe A), lunas Nov & Des.
+            (ids_penghuni[7], "A03", date(2026, 11, 1), 12, {1, 2}, set()),
+            # Sewa pendek yang sudah selesai sebelum periode analisis.
+            (ids_penghuni[3], "C05", date(2026, 4, 1), 3, set(), set()),
         ]
 
         counter_bayar = 0
-        for index, (pid, nomor, offset, durasi, bayar_sekarang, lewati) in enumerate(rencana, start=1):
-            start = _first_of_month(offset)
+        for index, (pid, nomor, start, durasi, dibayar, dilewati) in enumerate(rencana, start=1):
             end = rental_end_date(start, durasi)
             status = "Aktif" if end >= hari_ini else "Selesai"
             sid = f"S{index:03d}"
             kamar_ini = kamar[nomor]
             conn.execute(
                 "INSERT INTO sewa (id_sewa, id_penghuni, id_kamar, tanggal_mulai, "
-                "tanggal_selesai, durasi, harga_bulanan, status_sewa) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "tanggal_selesai, durasi, harga_bulanan, status_sewa, "
+                "dibuat_oleh, dibuat_pada) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (sid, pid, kamar_ini["id_kamar"], start.isoformat(), end.isoformat(),
-                 durasi, int(kamar_ini["harga_bulanan"]), status),
+                 durasi, int(kamar_ini["harga_bulanan"]), status,
+                 "admin.aurel", f"{start.isoformat()} 09:15:00"),
             )
-            for tahun, bulan in month_range(start, end):
-                adalah_bulan_ini = (tahun, bulan) == (hari_ini.year, hari_ini.month)
-                sudah_lewat = (tahun, bulan) < (hari_ini.year, hari_ini.month)
-                if (tahun, bulan) in lewati:
-                    continue
-                if adalah_bulan_ini:
-                    if not bayar_sekarang:
-                        continue
-                    tanggal_bayar = hari_ini
-                elif sudah_lewat:
-                    tanggal_bayar = date(tahun, bulan, 5)
-                else:
+            for idx, (tahun, bulan) in enumerate(periode):
+                if idx in dilewati or idx not in dibayar:
                     continue
                 counter_bayar += 1
                 byid = f"BY{counter_bayar:03d}"
+                # Dibayar pada tanggal 5 setiap periode (sebelum jatuh tempo 10).
                 conn.execute(
                     "INSERT INTO pembayaran (id_pembayaran, id_sewa, periode_bulan, "
-                    "periode_tahun, tanggal_bayar, nominal, status_pembayaran) "
-                    "VALUES (?, ?, ?, ?, ?, ?, 'Lunas')",
-                    (byid, sid, bulan, tahun, tanggal_bayar.isoformat(),
-                     int(kamar_ini["harga_bulanan"])),
+                    "periode_tahun, tanggal_bayar, nominal, status_pembayaran, "
+                    "dibuat_oleh, dibuat_pada) "
+                    "VALUES (?, ?, ?, ?, ?, ?, 'Lunas', ?, ?)",
+                    (byid, sid, bulan, tahun, date(tahun, bulan, 5).isoformat(),
+                     int(kamar_ini["harga_bulanan"]), "admin.aurel",
+                     f"{date(tahun, bulan, 5).isoformat()} 10:30:00"),
                 )
-        db.log(conn, "Sistem", "Data contoh", "Data contoh KOSPACE dimuat ulang")
+
+        # --- Dua transaksi DIBATALKAN (soft-cancel) dengan jejak lengkap -----
+        # 1) Pembayaran salah input nominal untuk sewa S003 periode Des 2026.
+        conn.execute(
+            "INSERT INTO pembayaran (id_pembayaran, id_sewa, periode_bulan, "
+            "periode_tahun, tanggal_bayar, nominal, status_pembayaran, "
+            "dibuat_oleh, dibuat_pada, dibatalkan, alasan_batal, "
+            "dibatalkan_oleh, dibatalkan_pada) "
+            "VALUES ('BY900', 'S003', 12, 2026, '2026-12-03', ?, 'Lunas', "
+            "'admin.alya', '2026-12-03 11:20:00', 1, "
+            "'Salah input nominal: tertulis harga Tipe A untuk kamar Tipe B. "
+            "Dibatalkan lalu dicatat ulang.', 'admin.aurel', '2026-12-03 13:05:00')",
+            (int(kamar["B01"]["harga_bulanan"]),),
+        )
+        # 2) Sewa baru yang dibatalkan karena penyewa membatalkan sepihak
+        #    sebelum menempati kamar B07 -> kamar otomatis kembali Tersedia.
+        conn.execute(
+            "INSERT INTO sewa (id_sewa, id_penghuni, id_kamar, tanggal_mulai, "
+            "tanggal_selesai, durasi, harga_bulanan, status_sewa, "
+            "dibuat_oleh, dibuat_pada, dibatalkan, alasan_batal, "
+            "dibatalkan_oleh, dibatalkan_pada) "
+            "VALUES ('S900', ?, ?, '2026-11-01', '2027-10-31', 12, ?, 'Aktif', "
+            "'admin.aurel', '2026-10-20 14:00:00', 1, "
+            "'Calon penyewa membatalkan kontrak sebelum menempati kamar. "
+            "Kamar dikembalikan ke status Tersedia.', 'admin.alya', '2026-10-25 08:40:00')",
+            (ids_penghuni[7], kamar["B07"]["id_kamar"], int(kamar["B07"]["harga_bulanan"])),
+        )
+
+        db.log(
+            conn, "Sistem", "Data simulasi",
+            f"Simulasi {period_label(10, thn)} - {period_label(bln_akhir, thn)} dimuat "
+            f"({len(rencana)} sewa, {counter_bayar} pembayaran aktif, 2 pembatalan)",
+        )
+
+    # --- Akun penghuni menunggu verifikasi (bahan uji Admin) -----------------
+    # WAJIB di luar blok `db.connection()`: modul `users` membuka koneksi
+    # sendiri ke berkas SQLite yang sama, sehingga menulis di dalam transaksi
+    # yang belum commit akan memicu "database is locked".
+    try:
+        from . import auth as _auth
+
+        if _auth.users.find_by_username("calon.penghuni") is None:
+            _auth.users.insert_user(
+                "calon.penghuni",
+                _auth.hash_password("CalonPenghuni2026!"),
+                _auth.ROLE_PENGHUNI,
+                penghuni_id=None,
+                nama="Calon Penghuni Baru",
+                telepon="081200000099",
+                status_akun=_auth.STATUS_MENUNGGU,
+            )
+    except Exception as exc:  # tabel users bisa berada di DB terpisah
+        db.log(
+            "Sistem", "Data simulasi",
+            f"Akun calon penghuni dilewati: {type(exc).__name__}: {exc}",
+        )
+
     refresh_statuses()
     db.set_meta("demo_data", "1")
+    db.set_meta("simulasi_periode", f"{awal_sim.isoformat()}..{date(thn, 12, 31).isoformat()}")
     try:
         from . import auth
 
@@ -1084,6 +1533,28 @@ def seed_demo() -> None:
     except Exception:
         # Akun demo bersifat pelengkap; kegagalan seed tidak boleh membatalkan data.
         pass
+
+
+def pastikan_data_simulasi() -> bool:
+    """Seed otomatis saat database kosong (mis. Streamlit Cloud ephemeral).
+
+    Streamlit Community Cloud menghapus penyimpanan lokal setiap aplikasi
+    di-restart. Agar aplikasi tidak pernah tampil kosong, data simulasi
+    dimuat otomatis bila tabel inti belum berisi data.
+
+    Return True bila seed dijalankan.
+    """
+    try:
+        if db.get_meta("simulasi_otomatis") == "1":
+            return False
+        if not db.data_kosong():
+            db.set_meta("simulasi_otomatis", "1")
+            return False
+        seed_demo()
+        db.set_meta("simulasi_otomatis", "1")
+        return True
+    except Exception:
+        return False
 
 
 def reset_transactions() -> None:

@@ -1,11 +1,23 @@
 """KOSPACE - Autentikasi & otorisasi tiga peran (Owner, Admin, Penghuni).
 
+Matriks hak akses (lihat docs/02_rancangan_akses_dan_dasbor.md):
+
+- Owner    : MURNI BACA-SAJA. Membaca dashboard keputusan bisnis, riwayat
+             transaksi, log aktivitas, dan mengunduh CSV. Tidak boleh menulis.
+- Admin    : Pengawas sekaligus pengelola operasional. Semua tindakan tulis
+             (master data, verifikasi pendaftaran, transaksi, pembatalan,
+             kelola akun) HANYA milik Admin.
+- Penghuni : Pengguna layanan. Mendaftar sendiri, mengelola data dirinya,
+             mengajukan sewa/pembayaran miliknya, mencetak kuitansi sendiri.
+
 Aturan penting:
 - Satu halaman login untuk ketiga peran; pengalihan dashboard mengikuti role.
 - Password selalu disimpan sebagai hash Argon2id, minimal 12 karakter.
 - Hanya akun berstatus "Aktif" yang boleh masuk.
 - Akun dengan harus_ganti_password = True wajib mengganti password dulu.
 - Hak akses diperiksa lagi di lapisan proses (bukan hanya menyembunyikan menu).
+  Fungsi `require_*` di bawah ini adalah gerbang otorisasi sisi server; setiap
+  fungsi tulis di `logic.py` memanggilnya sebelum menyentuh database.
 """
 
 from __future__ import annotations
@@ -17,7 +29,16 @@ from datetime import datetime, timezone
 import streamlit as st
 from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError, VerifyMismatchError
-from psycopg.errors import UniqueViolation
+
+try:  # psycopg hanya wajib saat memakai Supabase/Postgres.
+    from psycopg.errors import UniqueViolation as _PgUniqueViolation
+except Exception:  # pragma: no cover - SQLite saja tidak butuh psycopg
+
+    class _PgUniqueViolation(Exception):
+        """Pengganti saat psycopg tidak tersedia (mode SQLite)."""
+
+
+UniqueViolation = _PgUniqueViolation
 
 from . import users
 
@@ -65,6 +86,16 @@ _DUMMY_HASH = _hasher.hash("kospace-dummy-password")
 
 class AuthError(Exception):
     """Kesalahan autentikasi yang aman ditampilkan ke pengguna."""
+
+
+class AuthorizationError(AuthError):
+    """Akses ditolak oleh pemeriksaan izin sisi server.
+
+    Dibedakan dari AuthError biasa agar pengujian dapat memastikan bahwa
+    penolakan benar-benar berasal dari lapisan otorisasi, bukan dari validasi
+    formulir atau kegagalan database.
+    """
+
 
 
 # ---------------------------------------------------------------------------
@@ -184,8 +215,13 @@ def is_owner() -> bool:
 
 
 def is_admin() -> bool:
-    """True untuk Owner maupun Admin (keduanya mengelola operasional)."""
-    return current_role() in (ROLE_OWNER, ROLE_ADMIN)
+    """True HANYA untuk Admin.
+
+    Sejak revisi UAS, Owner bersifat baca-saja sehingga tidak lagi dihitung
+    sebagai pengelola operasional. Nama fungsi dipertahankan agar pemanggil
+    lama tetap kompatibel, tetapi maknanya kini "Admin saja".
+    """
+    return current_role() == ROLE_ADMIN
 
 
 def is_admin_only() -> bool:
@@ -196,34 +232,128 @@ def is_penghuni() -> bool:
     return current_role() == ROLE_PENGHUNI
 
 
+def is_staff() -> bool:
+    """Owner atau Admin: boleh melihat data seluruh kos."""
+    return current_role() in (ROLE_OWNER, ROLE_ADMIN)
+
+
+# ---------------------------------------------------------------------------
+# Matriks izin - satu sumber kebenaran untuk seluruh aplikasi
+# ---------------------------------------------------------------------------
+# Setiap aksi bisnis dipetakan ke peran yang diizinkan. UI membaca matriks ini
+# untuk menyembunyikan tombol, dan `require()` menegakkannya di sisi server.
+PERMISSIONS: dict[str, frozenset[str]] = {
+    # --- Tindakan tulis operasional: HANYA Admin (dipindah dari Owner) ------
+    "kamar.tulis": frozenset({ROLE_ADMIN}),
+    "penghuni.tulis": frozenset({ROLE_ADMIN}),
+    "sewa.tulis": frozenset({ROLE_ADMIN}),
+    "pembayaran.tulis": frozenset({ROLE_ADMIN}),
+    "transaksi.batal": frozenset({ROLE_ADMIN}),
+    "verifikasi.kelola": frozenset({ROLE_ADMIN}),
+    "akun.kelola": frozenset({ROLE_ADMIN}),
+    "database.kelola": frozenset({ROLE_ADMIN}),
+    # --- Tindakan baca: Owner, Admin, dan Penghuni (data miliknya sendiri) --
+    "laporan.baca": frozenset({ROLE_OWNER, ROLE_ADMIN}),
+    "riwayat.baca": frozenset({ROLE_OWNER, ROLE_ADMIN}),
+    "log.baca": frozenset({ROLE_OWNER, ROLE_ADMIN}),
+    "ekspor.csv": frozenset({ROLE_OWNER, ROLE_ADMIN}),
+    "portal.baca": frozenset({ROLE_PENGHUNI}),
+    "portal.ajukan": frozenset({ROLE_PENGHUNI}),
+    "kuitansi.cetak": frozenset({ROLE_OWNER, ROLE_ADMIN, ROLE_PENGHUNI}),
+}
+
+
+def allowed(aksi: str) -> bool:
+    """True bila peran pengguna saat ini diizinkan melakukan `aksi`."""
+    peran = current_role()
+    if peran is None:
+        return False
+    return peran in PERMISSIONS.get(aksi, frozenset())
+
+
+def require(aksi: str, pesan: str | None = None) -> None:
+    """Gerbang otorisasi sisi server.
+
+    Dipanggil oleh setiap fungsi tulis di `logic.py`/`auth.py`. Bila peran
+    pengguna tidak berhak, `AuthorizationError` dilempar SEBELUM database
+    disentuh sehingga data lama tetap utuh.
+    """
+    if not allowed(aksi):
+        if pesan:
+            raise AuthorizationError(pesan)
+        raise AuthorizationError(
+            f"Akses ditolak: tindakan '{aksi}' tidak diizinkan untuk peran "
+            f"{role_label(current_role())}."
+        )
+
+
 def can_manage_operational() -> bool:
-    """Owner & Admin: kamar, penghuni, sewa, pembayaran."""
-    return is_admin()
+    """Admin saja: kamar, penghuni, sewa, pembayaran, pembatalan."""
+    return allowed("kamar.tulis")
 
 
 def can_manage_admins() -> bool:
-    """Hanya Owner yang boleh membuat/mengubah akun Admin."""
-    return is_owner()
+    """Admin saja: membuat/mengubah akun Admin & pengguna lain."""
+    return allowed("akun.kelola")
 
 
 def can_manage_accounts() -> bool:
-    """Owner & Admin boleh memverifikasi pendaftaran penghuni."""
-    return is_admin()
+    """Admin saja: memverifikasi pendaftaran penghuni."""
+    return allowed("verifikasi.kelola")
+
+
+def can_view_reports() -> bool:
+    return allowed("laporan.baca")
+
+
+def can_export() -> bool:
+    return allowed("ekspor.csv")
 
 
 def require_operational(aksi: str = "Tindakan ini") -> None:
     if not can_manage_operational():
-        raise AuthError(f"{aksi} hanya dapat dilakukan oleh Owner atau Admin.")
+        raise AuthorizationError(
+            f"{aksi} hanya dapat dilakukan oleh Admin. "
+            "Owner bersifat baca-saja (read-only)."
+        )
+
+
+def require_admin(aksi: str = "Tindakan ini") -> None:
+    """Alias tegas untuk `require_operational`."""
+    require_operational(aksi)
 
 
 def require_owner(aksi: str = "Tindakan ini") -> None:
+    """Dipertahankan untuk kompatibilitas; kini berarti "hanya Admin"."""
     if not can_manage_admins():
-        raise AuthError(f"{aksi} hanya dapat dilakukan oleh Owner.")
+        raise AuthorizationError(
+            f"{aksi} hanya dapat dilakukan oleh Admin. "
+            "Owner tidak mengelola akun pengguna."
+        )
 
 
 def require_accounts(aksi: str = "Tindakan ini") -> None:
     if not can_manage_accounts():
-        raise AuthError(f"{aksi} hanya dapat dilakukan oleh Owner atau Admin.")
+        raise AuthorizationError(
+            f"{aksi} hanya dapat dilakukan oleh Admin."
+        )
+
+
+def require_read(aksi: str = "Tindakan ini") -> None:
+    if not can_view_reports():
+        raise AuthorizationError(f"{aksi} hanya dapat dilakukan oleh Owner atau Admin.")
+
+
+def require_penghuni_sendiri(penghuni_id, aksi: str = "Tindakan ini") -> None:
+    """Penghuni hanya boleh menyentuh data miliknya sendiri."""
+    user = current_user() or {}
+    if normalize_role(user.get("role")) != ROLE_PENGHUNI:
+        return  # Owner/Admin tidak dibatasi oleh aturan ini.
+    if str(user.get("penghuni_id") or "") != str(penghuni_id or ""):
+        raise AuthorizationError(
+            f"{aksi} hanya dapat dilakukan untuk data Anda sendiri."
+        )
+
 
 
 def _row_to_session(row: dict) -> dict:
@@ -316,15 +446,15 @@ def authenticate(username, password) -> dict:
     status = str(row.get("status_akun") or "").strip()
     if status == STATUS_MENUNGGU:
         raise AuthError(
-            "Akun masih menunggu verifikasi Owner atau Admin. "
+            "Akun masih menunggu verifikasi Admin. "
             "Anda belum dapat masuk ke dashboard."
         )
     if status == STATUS_DITOLAK:
         raise AuthError("Pendaftaran akun ini ditolak. Hubungi pengelola kos.")
     if status == STATUS_NONAKTIF:
-        raise AuthError("Akun ini dinonaktifkan. Hubungi Owner atau Admin.")
+        raise AuthError("Akun ini dinonaktifkan. Hubungi Admin.")
     if status != STATUS_AKTIF:
-        raise AuthError("Status akun tidak valid. Hubungi Owner atau Admin.")
+        raise AuthError("Status akun tidak valid. Hubungi Admin.")
 
     if _needs_rehash(row["password_hash"]):
         users.set_password_hash(row["id"], hash_password(sandi))
@@ -336,14 +466,43 @@ def authenticate(username, password) -> dict:
 # ---------------------------------------------------------------------------
 # Akun awal (Owner & Admin) - hanya dibuat sekali
 # ---------------------------------------------------------------------------
+# PENTING: password demo TIDAK ditulis di dalam kode aplikasi. Nilainya dibaca
+# dari Secrets/ENV (KOSPACE_SEED_PASSWORD_*) atau dari berkas lokal
+# `scripts/akun_demo.py` yang tidak di-commit (lihat .gitignore). Bila tidak
+# ada sumber mana pun, akun awal tidak dibuat dan aplikasi menampilkan
+# petunjuk pada halaman login - tidak ada kredensial bawaan yang bisa ditebak.
 SEED_ACCOUNTS = (
-    ("Rayya", "owner.rayya", "ownerkospace2026", ROLE_OWNER),
-    ("Aurel", "admin.aurel", "admin1aurel#kospace", ROLE_ADMIN),
-    ("Alya", "admin.alya", "admin1alya#kospace", ROLE_ADMIN),
-    ("Shintia", "admin.shintia", "admin1shintia#kospace", ROLE_ADMIN),
+    # (nama tampilan, username, role, kunci password di Secrets/ENV)
+    ("Rayya", "owner.rayya", ROLE_OWNER, "OWNER_RAYA"),
+    ("Aurel", "admin.aurel", ROLE_ADMIN, "ADMIN_AUREL"),
+    ("Alya", "admin.alya", ROLE_ADMIN, "ADMIN_ALYA"),
+    ("Shintia", "admin.shintia", ROLE_ADMIN, "ADMIN_SHINTIA"),
 )
 
-_SEED_FLAG = "akun_awal_v2"
+_SEED_FLAG = "akun_awal_v3"
+
+
+def _kunci_password(kunci: str) -> str | None:
+    """Baca password akun awal dari Secrets/ENV, bukan dari kode."""
+    nilai = _secret(f"KOSPACE_SEED_PASSWORD_{kunci}")
+    if nilai:
+        return nilai
+    try:
+        from scripts.akun_demo import PASSWORD_AWAL  # type: ignore
+
+        return PASSWORD_AWAL.get(kunci)
+    except Exception:
+        return None
+
+
+def _akun_awal_tersedia() -> list[tuple[str, str, str, str]]:
+    """Daftar akun awal yang password-nya tersedia dari sumber aman."""
+    hasil = []
+    for nama, username, role, kunci in SEED_ACCOUNTS:
+        sandi = _kunci_password(kunci)
+        if sandi:
+            hasil.append((nama, username, sandi, role))
+    return hasil
 
 
 def seed_initial_accounts() -> list[str]:
@@ -354,10 +513,10 @@ def seed_initial_accounts() -> list[str]:
     """
     from . import db
 
-    if db.get_meta("akun_awal") == "1":
+    if db.get_meta(_SEED_FLAG) == "1":
         return []
     dibuat: list[str] = []
-    for nama, username, sandi, role in SEED_ACCOUNTS:
+    for nama, username, sandi, role in _akun_awal_tersedia():
         if users.find_by_username(username) is not None:
             continue
         try:
@@ -371,9 +530,9 @@ def seed_initial_accounts() -> list[str]:
                 harus_ganti_password=True,
             )
             dibuat.append(f"{username} ({role_label(role)})")
-        except (UniqueViolation, Exception):
+        except Exception:
             continue
-    db.set_meta("akun_awal", "1")
+    db.set_meta(_SEED_FLAG, "1")
     if dibuat:
         _catat_log("Sistem", "Akun awal dibuat: " + ", ".join(dibuat))
     return dibuat
@@ -392,7 +551,7 @@ def reset_initial_accounts(timpa_password: bool = False) -> list[str]:
     from . import db
 
     dibuat: list[str] = []
-    for nama, username, sandi, role in SEED_ACCOUNTS:
+    for nama, username, sandi, role in _akun_awal_tersedia():
         row = users.find_by_username(username)
         if row is not None:
             if not timpa_password:
@@ -413,7 +572,7 @@ def reset_initial_accounts(timpa_password: bool = False) -> list[str]:
             harus_ganti_password=True,
         )
         dibuat.append(f"{username} (dibuat)")
-    db.set_meta("akun_awal", "1")
+    db.set_meta(_SEED_FLAG, "1")
     if dibuat:
         _catat_log("Sistem", "Akun awal disiapkan ulang: " + ", ".join(dibuat))
     return dibuat
@@ -443,16 +602,31 @@ def _seed_legacy_owner() -> None:
 
 
 def seed_demo_users() -> list[str]:
-    """Akun penghuni contoh untuk demo (dihubungkan ke data penghuni)."""
-    require_owner("Membuat akun demo")
+    """Akun penghuni contoh untuk demo (dihubungkan ke data penghuni).
+
+    Ini tindakan *bootstrap sistem*, bukan tindakan pengguna: ia dipanggil
+    dari `logic.seed_demo()` saat database masih kosong (mis. Streamlit Cloud
+    yang penyimpanannya bersifat sementara), ketika belum ada sesi sama sekali.
+    Karena itu pemeriksaannya hanya berlaku bila ada pengguna yang sedang
+    masuk — sama seperti `logic._wajib_operasional`.
+    """
+    pengguna = current_user()
+    if pengguna is not None:
+        require_admin("Membuat akun demo")
     from . import db
 
+    # Password akun demo penghuni juga TIDAK ditulis di kode: dibaca dari
+    # Secrets/ENV (KOSPACE_SEED_PASSWORD_PENGHUNI_INTAN, dst.) atau dari
+    # `scripts/akun_demo.py`. Akun yang password-nya tidak tersedia dilewati.
     demo = (
-        ("Intan Permata", "penghuni.intan", "IntanKos2026!", "Intan Permata"),
-        ("Salsabila Putri", "penghuni.salsa", "SalsaKos2026!", "Salsabila Putri"),
+        ("Intan Permata", "penghuni.intan", "PENGHUNI_INTAN", "Intan Permata"),
+        ("Salsabila Putri", "penghuni.salsa", "PENGHUNI_SALSA", "Salsabila Putri"),
     )
     siap: list[str] = []
-    for nama, username, sandi, nama_penghuni in demo:
+    for nama, username, kunci, nama_penghuni in demo:
+        sandi = _kunci_password(kunci)
+        if not sandi:
+            continue
         with db.connection() as conn:
             row = conn.execute(
                 "SELECT id_penghuni FROM penghuni WHERE nama = ?", (nama_penghuni,)
@@ -574,8 +748,8 @@ def reject_registration(user_id, alasan: str = "") -> None:
 # Kelola akun
 # ---------------------------------------------------------------------------
 def create_admin(nama, username, password, telepon=None) -> str:
-    """Owner membuat akun Admin baru (password awal wajib diganti)."""
-    require_owner("Membuat akun Admin")
+    """Admin membuat akun Admin baru (password awal wajib diganti)."""
+    require_admin("Membuat akun Admin")
     nama_bersih = validate_nama(nama)
     user_bersih = validate_username(username)
     sandi = validate_password(password)
@@ -590,12 +764,12 @@ def create_admin(nama, username, password, telepon=None) -> str:
         )
     except UniqueViolation:
         raise AuthError(f"Username {user_bersih} sudah dipakai.") from None
-    _catat_log("Tambah", f"Akun Admin {user_bersih} dibuat oleh owner")
+    _catat_log("Tambah", f"Akun Admin {user_bersih} dibuat oleh admin")
     return user_bersih
 
 
 def update_user_profile(user_id, nama, telepon=None) -> None:
-    require_owner("Mengubah data akun")
+    require_admin("Mengubah data akun")
     row = users.get_user(user_id)
     if row is None:
         raise AuthError("Akun tidak ditemukan.")
@@ -607,7 +781,7 @@ def update_user_profile(user_id, nama, telepon=None) -> None:
 
 def set_account_status(user_id, aktif: bool) -> None:
     """Aktif/nonaktifkan akun. Owner tidak dapat dinonaktifkan siapa pun."""
-    require_owner("Mengubah status akun")
+    require_admin("Mengubah status akun")
     row = users.get_user(user_id)
     if row is None:
         raise AuthError("Akun tidak ditemukan.")
@@ -626,13 +800,14 @@ def set_account_status(user_id, aktif: bool) -> None:
 
 
 def reset_password(user_id, password) -> None:
-    """Reset password dengan aturan peran:
+    """Reset password akun lain dengan aturan peran.
 
-    - Owner : Admin & Penghuni
-    - Admin : Penghuni saja
-    - Tidak ada yang boleh mereset password Owner / Admin lain (kecuali Owner
-      mereset Admin), dan tidak ada yang mereset dirinya lewat jalur ini.
+    - Admin : Admin & Penghuni (seluruh akun non-Owner)
+    - Owner : tidak boleh mereset password siapa pun (baca-saja)
+    - Tidak ada yang boleh mereset password akun Owner, dan tidak ada yang
+      mereset dirinya sendiri lewat jalur ini (pakai menu ganti password).
     """
+    require_admin("Mengatur ulang password")
     aktor = current_user()
     if not aktor:
         raise AuthError("Sesi berakhir. Silakan masuk kembali.")
@@ -640,24 +815,23 @@ def reset_password(user_id, password) -> None:
     if target is None:
         raise AuthError("Akun tidak ditemukan.")
     role_target = normalize_role(target.get("role"))
-    role_aktor = normalize_role(aktor.get("role"))
     if role_target == ROLE_OWNER:
         raise AuthError("Password akun Owner tidak dapat direset dari halaman ini.")
-    if role_aktor == ROLE_ADMIN and role_target != ROLE_PENGHUNI:
-        raise AuthError("Admin hanya dapat mengatur ulang password Penghuni.")
-    if role_aktor == ROLE_OWNER and role_target not in (ROLE_ADMIN, ROLE_PENGHUNI):
+    if role_target not in (ROLE_ADMIN, ROLE_PENGHUNI):
         raise AuthError("Target reset password tidak valid.")
-    if role_aktor not in (ROLE_OWNER, ROLE_ADMIN):
-        raise AuthError("Anda tidak memiliki hak untuk mereset password.")
     if target["id"] == aktor["id"]:
         raise AuthError("Gunakan menu ganti password untuk akun sendiri.")
     sandi = validate_password(password)
     users.set_password_hash(target["id"], hash_password(sandi), harus_ganti=True)
-    _catat_log("Ubah sandi", f"Password {target['username']} direset (wajib ganti) oleh {aktor['username']}")
+    _catat_log(
+        "Ubah sandi",
+        f"Password {target['username']} direset (wajib ganti) oleh {aktor['username']}",
+    )
 
 
 def admin_can_reset(user: dict) -> bool:
-    return normalize_role(user.get("role")) in (ROLE_OWNER, ROLE_ADMIN)
+    """Hanya Admin yang boleh mereset password akun lain."""
+    return normalize_role(user.get("role")) == ROLE_ADMIN
 
 
 # ---------------------------------------------------------------------------

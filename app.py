@@ -36,7 +36,7 @@ from kospace.views import (  # noqa: E402
 )
 
 ICONS = {
-    "Dashboard Owner": "🏠",
+    "Dashboard Owner": "📊",
     "Dashboard Admin": "🏠",
     "Dashboard Penghuni": "🏡",
     "Kamar": "🚪",
@@ -45,52 +45,46 @@ ICONS = {
     "Pembayaran": "💳",
     "Riwayat": "🕘",
     "Pengaturan": "⚙️",
-    "Akun Admin": "👥",
+    "Akun Pengguna": "👥",
     "Verifikasi Penghuni": "🛡️",
 }
 
-OPERASIONAL = {
-    # "Dashboard Admin" hanya untuk peran Admin agar Owner fokus pada
-    # dashboard-nya sendiri.
+# ---------------------------------------------------------------------------
+# Matriks navigasi per peran (lihat docs/02_rancangan_akses_dan_dasbor.md)
+# ---------------------------------------------------------------------------
+# Admin - pengelola operasional: SEMUA tindakan tulis ada di sini.
+ADMIN_PAGES = {
     "Dashboard Admin": dashboard.render_admin,
     "Kamar": kamar.render,
     "Penghuni": penghuni.render,
     "Sewa": sewa.render,
     "Pembayaran": pembayaran.render,
+    "Verifikasi Penghuni": verifikasi.render,
+    "Akun Pengguna": pengaturan.render_akun_admin,
     "Riwayat": riwayat.render,
     "Pengaturan": pengaturan.render,
 }
 
-ADMIN_PAGES = dict(OPERASIONAL)
-# Owner memakai dashboard sendiri, bukan dashboard operasional Admin.
+# Owner - MURNI BACA-SAJA: hanya dashboard keputusan bisnis + riwayat +
+# pengaturan (ekspor CSV). Menu tulis sengaja tidak didaftarkan sama sekali,
+# dan tetap ditolak ulang oleh pemeriksaan izin di sisi server.
 OWNER_PAGES = {
     "Dashboard Owner": dashboard.render_owner,
-    "Kamar": kamar.render,
-    "Penghuni": penghuni.render,
-    "Sewa": sewa.render,
-    "Pembayaran": pembayaran.render,
     "Riwayat": riwayat.render,
     "Pengaturan": pengaturan.render,
 }
-# "Akun Admin" hanya untuk Owner; "Verifikasi Penghuni" untuk Owner + Admin.
-OWNER_PAGES_EXTRA = {
-    "Akun Admin": pengaturan.render_akun_admin,
-    "Verifikasi Penghuni": verifikasi.render,
-}
-ADMIN_PAGES_EXTRA = {
-    "Verifikasi Penghuni": verifikasi.render,
-}
 
+# Penghuni - pengguna layanan: portal data dirinya sendiri.
 PENGHUNI_PAGES = {"Dashboard Penghuni": portal.render}
 
 
 def _pages_for(role: str | None) -> dict:
     role = auth.normalize_role(role)
     if role == auth.ROLE_OWNER:
-        return {**OWNER_PAGES, **OWNER_PAGES_EXTRA}
+        return dict(OWNER_PAGES)
     if role == auth.ROLE_ADMIN:
-        return {**ADMIN_PAGES, **ADMIN_PAGES_EXTRA}
-    return PENGHUNI_PAGES
+        return dict(ADMIN_PAGES)
+    return dict(PENGHUNI_PAGES)
 
 
 def _siapkan_navigasi(pages: dict) -> None:
@@ -127,9 +121,15 @@ def _sidebar(pages: dict) -> str:
         st.markdown("<hr style='margin:14px 0 12px;'>", unsafe_allow_html=True)
 
         if not auth.is_penghuni():
-            tersedia = db.scalar("SELECT COUNT(*) FROM kamar WHERE status = 'Tersedia'") or 0
-            ditempati = db.scalar("SELECT COUNT(*) FROM kamar WHERE status = 'Ditempati'") or 0
-            sewa_aktif = db.scalar("SELECT COUNT(*) FROM sewa WHERE status_sewa = 'Aktif'") or 0
+            tersedia = db.scalar(
+                "SELECT COUNT(*) FROM kamar WHERE status = 'Tersedia'"
+            ) or 0
+            ditempati = db.scalar(
+                "SELECT COUNT(*) FROM kamar WHERE status = 'Ditempati'"
+            ) or 0
+            sewa_aktif = db.scalar(
+                "SELECT COUNT(*) FROM sewa WHERE status_sewa = 'Aktif' AND dibatalkan = 0"
+            ) or 0
             pending = 0
             try:
                 pending = auth.users.count_pending()
@@ -140,6 +140,12 @@ def _sidebar(pages: dict) -> str:
                 if pending
                 else ""
             )
+            # Owner diberi penanda tegas bahwa sesinya baca-saja.
+            baris_mode = (
+                '<div class="ks-side-mode">👁️ Mode baca-saja (read-only)</div>'
+                if auth.is_owner()
+                else ""
+            )
             st.markdown(
                 f"""
                 <div class="ks-side-card">
@@ -148,6 +154,7 @@ def _sidebar(pages: dict) -> str:
                   <div class="ks-side-row"><span>🔵 Ditempati</span><b>{ditempati}</b></div>
                   <div class="ks-side-row"><span>📄 Sewa aktif</span><b>{sewa_aktif}</b></div>
                   {baris_pending}
+                  {baris_mode}
                 </div>
                 """,
                 unsafe_allow_html=True,

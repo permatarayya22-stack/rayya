@@ -6,6 +6,7 @@ oleh seluruh halaman aplikasi.
 
 from __future__ import annotations
 
+import os
 import sqlite3
 import threading
 from contextlib import contextmanager
@@ -14,6 +15,28 @@ from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DB_PATH = BASE_DIR / "kospace.db"
+
+
+def _path_dari_url() -> Path | None:
+    """Path SQLite dari `DATABASE_URL` (bila diarahkan ke berkas lokal).
+
+    Satu sumber kebenaran dengan `kospace.users`: pengujian cukup mengatur
+    `DATABASE_URL=sqlite:///...` dan kedua lapisan memakai berkas yang sama.
+    Bila `DATABASE_URL` kosong (pemakaian lokal biasa) dipakai `DB_PATH`.
+    """
+    url = (os.environ.get("DATABASE_URL") or "").strip()
+    if not url.startswith("sqlite:"):
+        return None
+    mentah = url[len("sqlite:///"):] if url.startswith("sqlite:///") else url.split("sqlite:", 1)[-1].lstrip("/")
+    if not mentah or mentah == ":memory:":
+        return None
+    path = Path(mentah)
+    return path if path.is_absolute() else BASE_DIR / path
+
+
+def active_path() -> Path:
+    """Path berkas SQLite yang benar-benar dipakai saat ini."""
+    return _path_dari_url() or DB_PATH
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS kamar (
@@ -44,6 +67,12 @@ CREATE TABLE IF NOT EXISTS sewa (
     harga_bulanan   INTEGER NOT NULL CHECK (harga_bulanan > 0),
     status_sewa     TEXT NOT NULL DEFAULT 'Aktif'
                     CHECK (status_sewa IN ('Aktif', 'Selesai')),
+    dibuat_oleh     TEXT,
+    dibuat_pada     TEXT,
+    dibatalkan      INTEGER NOT NULL DEFAULT 0,
+    alasan_batal    TEXT,
+    dibatalkan_oleh TEXT,
+    dibatalkan_pada TEXT,
     CHECK (tanggal_selesai > tanggal_mulai),
     FOREIGN KEY (id_penghuni) REFERENCES penghuni(id_penghuni)
         ON DELETE RESTRICT ON UPDATE RESTRICT,
@@ -60,8 +89,11 @@ CREATE TABLE IF NOT EXISTS pembayaran (
     nominal            INTEGER NOT NULL CHECK (nominal > 0),
     status_pembayaran  TEXT NOT NULL DEFAULT 'Lunas'
                        CHECK (status_pembayaran IN ('Lunas', 'Belum Dibayar', 'Terlambat')),
+    dibuat_oleh        TEXT,
+    dibuat_pada        TEXT,
     dibatalkan         INTEGER NOT NULL DEFAULT 0,
     alasan_batal       TEXT,
+    dibatalkan_oleh    TEXT,
     dibatalkan_pada    TEXT,
     FOREIGN KEY (id_sewa) REFERENCES sewa(id_sewa)
         ON DELETE RESTRICT ON UPDATE RESTRICT
@@ -96,7 +128,7 @@ CREATE INDEX IF NOT EXISTS idx_kamar_status    ON kamar(status);
 @contextmanager
 def connection():
     """Buka koneksi baru dengan foreign key aktif dan commit otomatis."""
-    conn = sqlite3.connect(DB_PATH, timeout=20)
+    conn = sqlite3.connect(active_path(), timeout=20)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     try:
@@ -114,11 +146,12 @@ def init_db() -> None:
         conn.execute("PRAGMA journal_mode = WAL")
         conn.executescript(SCHEMA)
         _migrate_log_aktivitas(conn)
+        _migrate_sewa(conn)
         _migrate_pembayaran(conn)
         conn.execute(
-            "INSERT OR IGNORE INTO meta (kunci, nilai) VALUES ('versi', '1.1')"
+            "INSERT OR IGNORE INTO meta (kunci, nilai) VALUES ('versi', '1.3')"
         )
-        conn.execute("UPDATE meta SET nilai = '1.1' WHERE kunci = 'versi'")
+        conn.execute("UPDATE meta SET nilai = '1.3' WHERE kunci = 'versi'")
         total = conn.execute("SELECT COUNT(*) FROM kamar").fetchone()[0]
         if total == 0:
             _seed_rooms(conn)
@@ -127,11 +160,51 @@ def init_db() -> None:
             )
 
 
+def _tambah_kolom(conn: sqlite3.Connection, tabel: str, kolom: dict[str, str]) -> set[str]:
+    """Tambahkan kolom yang belum ada (migrasi ringan tanpa membangun ulang tabel)."""
+    ada = {row["name"] for row in conn.execute(f"PRAGMA table_info({tabel})").fetchall()}
+    for nama, definisi in kolom.items():
+        if nama not in ada:
+            conn.execute(f"ALTER TABLE {tabel} ADD COLUMN {nama} {definisi}")
+            ada.add(nama)
+    return ada
+
+
 def _migrate_log_aktivitas(conn: sqlite3.Connection) -> None:
     """Database lama belum punya kolom pelaku pada log aktivitas."""
-    kolom = {row["name"] for row in conn.execute("PRAGMA table_info(log_aktivitas)").fetchall()}
-    if "pengguna" not in kolom:
-        conn.execute("ALTER TABLE log_aktivitas ADD COLUMN pengguna TEXT")
+    _tambah_kolom(conn, "log_aktivitas", {"pengguna": "TEXT"})
+
+
+# Kolom jejak audit: siapa membuat, siapa membatalkan, kapan, dan mengapa.
+KOLOM_JEJAK_SEWA = {
+    "dibuat_oleh": "TEXT",
+    "dibuat_pada": "TEXT",
+    "dibatalkan": "INTEGER NOT NULL DEFAULT 0",
+    "alasan_batal": "TEXT",
+    "dibatalkan_oleh": "TEXT",
+    "dibatalkan_pada": "TEXT",
+}
+KOLOM_JEJAK_BAYAR = {
+    "dibuat_oleh": "TEXT",
+    "dibuat_pada": "TEXT",
+    "dibatalkan": "INTEGER NOT NULL DEFAULT 0",
+    "alasan_batal": "TEXT",
+    "dibatalkan_oleh": "TEXT",
+    "dibatalkan_pada": "TEXT",
+}
+
+
+def _migrate_sewa(conn: sqlite3.Connection) -> None:
+    """Tambahkan kolom pembatalan lunak (soft-cancel) pada sewa.
+
+    Sewa yang dibatalkan TIDAK dihapus: barisnya tetap ada agar riwayat dan
+    jejak audit tetap dapat ditelusuri, dan kamar otomatis kembali tersedia.
+    """
+    _tambah_kolom(conn, "sewa", KOLOM_JEJAK_SEWA)
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_sewa_aktif "
+        "ON sewa(id_kamar) WHERE dibatalkan = 0"
+    )
 
 
 def _migrate_pembayaran(conn: sqlite3.Connection) -> None:
@@ -141,14 +214,7 @@ def _migrate_pembayaran(conn: sqlite3.Connection) -> None:
     dibatalkan tidak bisa dibayar ulang. Tabel dibangun ulang hanya bila
     constraint lama masih ada; baris pembayaran tetap dipertahankan.
     """
-    kolom = {row["name"] for row in conn.execute("PRAGMA table_info(pembayaran)").fetchall()}
-    for nama, definisi in (
-        ("dibatalkan", "INTEGER NOT NULL DEFAULT 0"),
-        ("alasan_batal", "TEXT"),
-        ("dibatalkan_pada", "TEXT"),
-    ):
-        if nama not in kolom:
-            conn.execute(f"ALTER TABLE pembayaran ADD COLUMN {nama} {definisi}")
+    _tambah_kolom(conn, "pembayaran", KOLOM_JEJAK_BAYAR)
 
     indeks = conn.execute("PRAGMA index_list(pembayaran)").fetchall()
     if any(row["origin"] == "u" for row in indeks):
@@ -164,8 +230,11 @@ def _migrate_pembayaran(conn: sqlite3.Connection) -> None:
                 nominal            INTEGER NOT NULL CHECK (nominal > 0),
                 status_pembayaran  TEXT NOT NULL DEFAULT 'Lunas'
                                    CHECK (status_pembayaran IN ('Lunas', 'Belum Dibayar', 'Terlambat')),
+                dibuat_oleh        TEXT,
+                dibuat_pada        TEXT,
                 dibatalkan         INTEGER NOT NULL DEFAULT 0,
                 alasan_batal       TEXT,
+                dibatalkan_oleh    TEXT,
                 dibatalkan_pada    TEXT,
                 FOREIGN KEY (id_sewa) REFERENCES sewa(id_sewa)
                     ON DELETE RESTRICT ON UPDATE RESTRICT
@@ -176,10 +245,12 @@ def _migrate_pembayaran(conn: sqlite3.Connection) -> None:
             """
             INSERT INTO pembayaran (id_pembayaran, id_sewa, periode_bulan,
                 periode_tahun, tanggal_bayar, nominal, status_pembayaran,
-                dibatalkan, alasan_batal, dibatalkan_pada)
+                dibuat_oleh, dibuat_pada,
+                dibatalkan, alasan_batal, dibatalkan_oleh, dibatalkan_pada)
             SELECT id_pembayaran, id_sewa, periode_bulan, periode_tahun,
                    tanggal_bayar, nominal, status_pembayaran,
-                   dibatalkan, alasan_batal, dibatalkan_pada
+                   dibuat_oleh, dibuat_pada,
+                   dibatalkan, alasan_batal, dibatalkan_oleh, dibatalkan_pada
               FROM pembayaran_lama
             """
         )
@@ -189,6 +260,8 @@ def _migrate_pembayaran(conn: sqlite3.Connection) -> None:
             "CREATE INDEX IF NOT EXISTS idx_bayar_periode ON pembayaran(periode_tahun, periode_bulan)"
         )
 
+    # Satu periode hanya boleh punya SATU pembayaran aktif (B14). Pembayaran
+    # yang sudah dibatalkan tidak dihitung sehingga periode bisa dibayar ulang.
     conn.execute(
         "CREATE UNIQUE INDEX IF NOT EXISTS uq_bayar_aktif "
         "ON pembayaran(id_sewa, periode_bulan, periode_tahun) WHERE dibatalkan = 0"
@@ -304,15 +377,19 @@ def list_kamar() -> list[dict]:
                (SELECT p.nama
                   FROM sewa s JOIN penghuni p ON p.id_penghuni = s.id_penghuni
                  WHERE s.id_kamar = k.id_kamar
-                   AND s.status_sewa = 'Aktif'
+                   AND s.status_sewa = 'Aktif' AND s.dibatalkan = 0
                    AND s.tanggal_mulai <= ? AND s.tanggal_selesai >= ?
                  ORDER BY s.tanggal_mulai DESC LIMIT 1) AS penghuni_aktif,
                (SELECT s.id_sewa
                   FROM sewa s
                  WHERE s.id_kamar = k.id_kamar
-                   AND s.status_sewa = 'Aktif'
+                   AND s.status_sewa = 'Aktif' AND s.dibatalkan = 0
                    AND s.tanggal_mulai <= ? AND s.tanggal_selesai >= ?
-                 ORDER BY s.tanggal_mulai DESC LIMIT 1) AS sewa_aktif
+                 ORDER BY s.tanggal_mulai DESC LIMIT 1) AS sewa_aktif,
+               (SELECT MAX(s.tanggal_selesai)
+                  FROM sewa s
+                 WHERE s.id_kamar = k.id_kamar
+                   AND s.dibatalkan = 0) AS tanggal_kosong_sejak
           FROM kamar k
          ORDER BY k.nomor_kamar
         """,
@@ -328,13 +405,13 @@ def get_kamar(id_kamar: str) -> dict | None:
                (SELECT p.nama
                   FROM sewa s JOIN penghuni p ON p.id_penghuni = s.id_penghuni
                  WHERE s.id_kamar = k.id_kamar
-                   AND s.status_sewa = 'Aktif'
+                   AND s.status_sewa = 'Aktif' AND s.dibatalkan = 0
                    AND s.tanggal_mulai <= ? AND s.tanggal_selesai >= ?
                  ORDER BY s.tanggal_mulai DESC LIMIT 1) AS penghuni_aktif,
                (SELECT s.id_sewa
                   FROM sewa s
                  WHERE s.id_kamar = k.id_kamar
-                   AND s.status_sewa = 'Aktif'
+                   AND s.status_sewa = 'Aktif' AND s.dibatalkan = 0
                    AND s.tanggal_mulai <= ? AND s.tanggal_selesai >= ?
                  ORDER BY s.tanggal_mulai DESC LIMIT 1) AS sewa_aktif,
                (SELECT COUNT(*) FROM sewa s WHERE s.id_kamar = k.id_kamar) AS total_sewa
@@ -356,13 +433,13 @@ def list_penghuni() -> list[dict]:
                (SELECT k.nomor_kamar
                   FROM sewa s JOIN kamar k ON k.id_kamar = s.id_kamar
                  WHERE s.id_penghuni = p.id_penghuni
-                   AND s.status_sewa = 'Aktif'
+                   AND s.status_sewa = 'Aktif' AND s.dibatalkan = 0
                    AND s.tanggal_mulai <= ? AND s.tanggal_selesai >= ?
                  ORDER BY s.tanggal_mulai DESC LIMIT 1) AS kamar_aktif,
                (SELECT s.id_sewa
                   FROM sewa s
                  WHERE s.id_penghuni = p.id_penghuni
-                   AND s.status_sewa = 'Aktif'
+                   AND s.status_sewa = 'Aktif' AND s.dibatalkan = 0
                    AND s.tanggal_mulai <= ? AND s.tanggal_selesai >= ?
                  ORDER BY s.tanggal_mulai DESC LIMIT 1) AS sewa_aktif,
                (SELECT COUNT(*) FROM sewa s WHERE s.id_penghuni = p.id_penghuni) AS total_sewa
@@ -381,13 +458,13 @@ def get_penghuni(id_penghuni: str) -> dict | None:
                (SELECT k.nomor_kamar
                   FROM sewa s JOIN kamar k ON k.id_kamar = s.id_kamar
                  WHERE s.id_penghuni = p.id_penghuni
-                   AND s.status_sewa = 'Aktif'
+                   AND s.status_sewa = 'Aktif' AND s.dibatalkan = 0
                    AND s.tanggal_mulai <= ? AND s.tanggal_selesai >= ?
                  ORDER BY s.tanggal_mulai DESC LIMIT 1) AS kamar_aktif,
                (SELECT s.id_sewa
                   FROM sewa s
                  WHERE s.id_penghuni = p.id_penghuni
-                   AND s.status_sewa = 'Aktif'
+                   AND s.status_sewa = 'Aktif' AND s.dibatalkan = 0
                    AND s.tanggal_mulai <= ? AND s.tanggal_selesai >= ?
                  ORDER BY s.tanggal_mulai DESC LIMIT 1) AS sewa_aktif,
                (SELECT COUNT(*) FROM sewa s WHERE s.id_penghuni = p.id_penghuni) AS total_sewa
@@ -520,10 +597,21 @@ def count_table(table: str) -> int:
     return int(scalar(f"SELECT COUNT(*) FROM {table}") or 0)
 
 
+def data_kosong() -> bool:
+    """True bila belum ada data operasional sama sekali (butuh seed otomatis)."""
+    return (
+        count_table("kamar") == 0
+        or count_table("penghuni") == 0
+        or count_table("sewa") == 0
+        or count_table("pembayaran") == 0
+    )
+
+
 def database_info() -> dict:
-    size = DB_PATH.stat().st_size if DB_PATH.exists() else 0
+    jalur = active_path()
+    size = jalur.stat().st_size if jalur.exists() else 0
     return {
-        "path": str(DB_PATH),
+        "path": str(jalur),
         "size_kb": round(size / 1024, 1),
         "kamar": count_table("kamar"),
         "penghuni": count_table("penghuni"),

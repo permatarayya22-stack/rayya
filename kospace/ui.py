@@ -167,6 +167,7 @@ html, body, [class*="st-"] {
 .ks-side-value {font-size:20px; font-weight:800; color:#fff; margin-top:2px;}
 .ks-side-row {display:flex; align-items:center; justify-content:space-between; padding:4px 0; font-size:12px; color:#a7f3d0;}
 .ks-side-row b {color:#fff; font-size:13px;}
+.ks-side-mode {margin-top:8px; padding:6px 8px; border-radius:8px; background:rgba(251,191,36,.16); border:1px solid rgba(251,191,36,.45); color:#fde68a; font-size:11px; letter-spacing:.3px; text-align:center;}
 .ks-owner {display:flex; align-items:center; gap:10px; padding:10px 2px 4px;}
 .ks-owner-avatar {
   width:36px; height:36px; border-radius:50%; background: linear-gradient(135deg,#fbbf24,#f59e0b);

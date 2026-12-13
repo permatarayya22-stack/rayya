@@ -473,14 +473,59 @@ def render() -> None:
                         except logic.BusinessError as exc:
                             st.error(str(exc))
 
+            with st.expander("⚪ Batalkan sewa (soft-cancel, tanpa menghapus)"):
+                if s.get("dibatalkan"):
+                    st.info(
+                        f"Sewa ini **sudah dibatalkan** pada "
+                        f"{ui.fmt_datetime(s.get('dibatalkan_pada')) or '—'} oleh "
+                        f"**{s.get('dibatalkan_oleh') or 'sistem'}** dengan alasan: "
+                        f"{s.get('alasan_batal') or '—'}."
+                    )
+                else:
+                    st.caption(
+                        "Pembatalan **tidak menghapus** baris sewa. Data pembuat, pembatal, "
+                        "waktu, dan alasan tetap tersimpan sebagai jejak audit, dan kamar "
+                        "otomatis kembali berstatus **Tersedia**. Batalkan pembayaran aktif "
+                        "terlebih dahulu bila masih ada."
+                    )
+                    alasan_batal = st.text_input(
+                        "Alasan pembatalan sewa",
+                        placeholder="Contoh: penyewa membatalkan kontrak sebelum menempati",
+                        key=f"batal_sewa_alasan_{s['id_sewa']}",
+                    )
+                    cek_batal = st.checkbox(
+                        f"Saya yakin membatalkan sewa {s['id_sewa']}.",
+                        key=f"batal_sewa_cek_{s['id_sewa']}",
+                    )
+                    if st.button(
+                        "Batalkan sewa", type="primary",
+                        disabled=not (cek_batal and alasan_batal.strip()),
+                        key=f"batal_sewa_btn_{s['id_sewa']}",
+                    ):
+                        try:
+                            hasil = logic.cancel_sewa(s["id_sewa"], alasan_batal)
+                            ui.flash(
+                                "success",
+                                f"Sewa {s['id_sewa']} dibatalkan. Kamar "
+                                f"{hasil.get('kamar') or '-'} kini berstatus "
+                                f"{hasil.get('status_kamar') or 'Tersedia'}.",
+                            )
+                            st.rerun()
+                        except logic.BusinessError as exc:
+                            st.error(str(exc))
+
             with st.expander("🗑️ Hapus sewa"):
                 if int(s["jml_bayar"] or 0) > 0:
                     st.warning(
                         f"Sewa ini memiliki **{s['jml_bayar']} pembayaran** sehingga tidak bisa dihapus. "
-                        "Hapus pembayaran terlebih dahulu bila memang salah catat."
+                        "Gunakan **Batalkan sewa** agar jejak audit tetap tersimpan."
                     )
                 else:
-                    st.caption("Sewa ini belum memiliki pembayaran sehingga boleh dihapus.")
+                    st.caption(
+                        "Hapus permanen hanya untuk sewa yang benar-benar salah input dan belum "
+                        "memiliki pembayaran. Untuk kontrak yang dibatalkan penyewa, gunakan "
+                        "**Batalkan sewa**."
+                    )
                     cek_hapus = st.checkbox(
                         f"Saya yakin ingin menghapus sewa {s['id_sewa']}.",
                         key=f"hapus_sewa_cek_{s['id_sewa']}",
