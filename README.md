@@ -260,7 +260,24 @@ Baris yang dibatalkan tetap tampil di halaman **Riwayat** (dengan label ⚪ Diba
 | **B14** | Satu periode = satu pembayaran **aktif** | Indeks unik parsial `uq_bayar_aktif` |
 | **B15** | Jadwal sewa tidak boleh bertabrakan di kamar yang sama | Validasi `logic` |
 
-Jatuh tempo pembayaran adalah **tanggal 10** setiap bulan. Tipe kamar: **Tipe A** (A01–A05, Rp1.300.000), **Tipe B** (B01–B10, Rp950.000), **Tipe C** (C01–C10, Rp700.000) — total **25 kamar**.
+**Catatan penomoran.** Hanya **enam** aturan bernomor di atas yang benar-benar ada di kode. Nomor **B02–B05, B07, B09, dan B11–B13 tidak dipakai** sebagai kode aturan — rangkaian seperti `B03` yang terlihat di aplikasi adalah **nomor kamar**, bukan kode aturan.
+
+### Aturan perilaku pendukung (tidak bernomor)
+
+| Aturan | Perilaku |
+|---|---|
+| **Pembatalan (soft-cancel)** | Baris tidak dihapus. Disimpan pembuat, pembatal, waktu, dan **alasan (wajib)**. Baris batal tidak dihitung di pendapatan/tagihan/KPI, tetap tampil di Riwayat dengan label ⚪, dan hanya boleh dilakukan Admin. Sewa yang masih punya pembayaran aktif tidak dapat dibatalkan — batalkan pembayarannya lebih dulu |
+| **Status kamar otomatis** | `Ditempati` bila ada sewa `Aktif` yang mencakup hari ini, selain itu `Tersedia` |
+| **Status sewa** | `Aktif` (tanggal selesai belum lewat), `Selesai` (sudah lewat / diakhiri lebih awal), `⚪ Dibatalkan` |
+| **Status pembayaran** | `Lunas`, `Belum Dibayar`, `Terlambat`, `⚪ Dibatalkan` |
+| **Jatuh tempo** | Tanggal **10** setiap bulan; untuk periode pertama tidak boleh mendahului tanggal masuk sewa |
+| **Format ID otomatis** | `K001` kamar · `P001` penghuni · `S001` sewa · `BY001` pembayaran |
+| **Hapus penghuni** | Ditolak bila punya riwayat sewa **atau masih tertaut akun pengguna** (`logic.delete_penghuni_aman()`) |
+| **Normalisasi** | 1NF/2NF/3NF; `sewa.harga_bulanan` sengaja disalin sebagai *snapshot harga kontrak* agar riwayat tidak berubah saat tarif berubah |
+
+Jatuh tempo pembayaran adalah **tanggal 10** setiap bulan. Tipe kamar: **Tipe A** (A01–A05, Rp1.300.000), **Tipe B** (B01–B10, Rp950.000), **Tipe C** (C01–C10, Rp700.000) — total **25 kamar**, dibuat otomatis saat database masih kosong.
+
+> Sumber kebenaran tampilan: menu **Pengaturan → 📖 Aturan bisnis** di aplikasi memuat isi yang sama dengan tabel di atas.
 
 ---
 

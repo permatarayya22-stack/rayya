@@ -319,3 +319,28 @@ dibuat ulang.
 | B10 | Data dengan riwayat tidak boleh dihapus fisik | `ON DELETE RESTRICT` + `logic.delete_sewa()` |
 | B14 | Satu periode hanya satu pembayaran aktif | Indeks parsial `uq_bayar_aktif` |
 | B15 | Jadwal sewa tidak boleh bertabrakan di kamar yang sama | `logic.check_room_conflict()` |
+
+**Catatan penomoran.** Hanya **enam** aturan bernomor di atas yang benar-benar ada
+di dalam kode. Nomor B02–B05, B07, B09, dan B11–B13 **tidak pernah dipakai**
+sebagai kode aturan — rangkaian huruf-angka seperti `B03` yang muncul di aplikasi
+adalah **nomor kamar**, bukan kode aturan. Hal-hal berikut bersifat aturan
+perilaku pendukung sehingga sengaja **tidak** diberi nomor:
+
+- **Pembatalan transaksi (soft-cancel)** — baris tidak dihapus; disimpan pembuat,
+  pembatal, waktu, dan alasan (wajib). Baris batal tidak dihitung di pendapatan,
+  tagihan, maupun KPI, tetap tampil di Riwayat, dan hanya boleh dilakukan Admin.
+  Sewa dengan pembayaran aktif tidak dapat dibatalkan lebih dulu.
+- **Status kamar otomatis** — `Ditempati` bila ada sewa `Aktif` yang mencakup hari
+  ini, selain itu `Tersedia`.
+- **Jatuh tempo** pembayaran = **tanggal 10** setiap bulan; untuk periode pertama
+  tidak boleh mendahului tanggal masuk sewa.
+- **Format ID otomatis** — `K001` (kamar), `P001` (penghuni), `S001` (sewa),
+  `BY001` (pembayaran).
+- **Data kamar standar** — 25 kamar: Tipe A (A01–A05, Rp1.300.000), Tipe B
+  (B01–B10, Rp950.000), Tipe C (C01–C10, Rp700.000), dibuat otomatis saat
+  database masih kosong.
+- **Normalisasi** — 1NF/2NF/3NF; `sewa.harga_bulanan` sengaja diduplikasi sebagai
+  *snapshot harga kontrak* agar riwayat tidak berubah saat tarif kamar berubah.
+- **Larangan hapus penghuni yang masih tertaut akun** — ditegakkan
+  `logic.delete_penghuni_aman()`, karena `users` tidak punya FK fisik ke
+  `penghuni` (tabel `users` dapat berada di basis data terpisah).

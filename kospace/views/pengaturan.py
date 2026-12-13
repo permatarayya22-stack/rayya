@@ -669,17 +669,27 @@ def render() -> None:
     # ATURAN
     # ------------------------------------------------------------------
     with tabs["📖 Aturan bisnis"]:
-        ui.section("Aturan bisnis KOSPACE", "Rujukan lengkap perilaku sistem")
+        ui.section("Aturan bisnis KOSPACE", "Rujukan lengkap perilaku sistem — 6 aturan bernomor (B01, B06, B08, B10, B14, B15) + aturan perilaku pendukung")
         with st.expander("👑 Tiga peran & hak akses", expanded=True):
             st.markdown(
-                "- **Owner** — akses penuh: seluruh dashboard, data kamar/penghuni/sewa/pembayaran, "
-                "laporan keuangan, membuat & menonaktifkan akun Admin, reset password Admin/Penghuni, "
-                "verifikasi pendaftaran, dan pemeliharaan database.\n"
-                "- **Admin** — operasional: dashboard admin, kamar, penghuni, sewa, pembayaran, "
-                "riwayat operasional, verifikasi pendaftaran, reset password Penghuni. "
-                "Tidak dapat membuat/mengubah akun Owner maupun Admin lain.\n"
-                "- **Penghuni** — hanya dashboard/portal pribadi: kamar yang dihuni, masa sewa, "
-                "status & riwayat pembayaran sendiri, serta profil dan password sendiri."
+                "- **Owner — baca-saja (read-only).** Hanya melihat: Dashboard Keputusan Bisnis, "
+                "seluruh data kamar/penghuni/sewa/pembayaran, riwayat operasional, log aktivitas, "
+                "dan mengunduh laporan CSV/ZIP. **Tidak dapat menulis apa pun** — termasuk "
+                "membuat/mengubah data, membatalkan transaksi, mengelola akun, maupun "
+                "memelihara database.\n"
+                "- **Admin — pelaksana operasional.** Satu-satunya peran yang boleh menulis: "
+                "kamar, penghuni, sewa, pembayaran, pembatalan transaksi (soft-cancel), "
+                "verifikasi pendaftaran, pengelolaan akun Admin & Penghuni, reset password "
+                "Penghuni, serta pemeliharaan database. **Tidak dapat membuat/mengubah akun "
+                "Owner maupun Admin lain.**\n"
+                "- **Penghuni — hanya data sendiri.** Portal pribadi: kamar yang dihuni, masa "
+                "sewa, status & riwayat pembayaran sendiri, cetak kuitansi, serta profil dan "
+                "password sendiri.\n\n"
+                "Pembagian ini adalah inti **segregation of duties**: Owner memutuskan, Admin "
+                "melaksanakan, Penghuni melaporkan. Karena Owner tidak boleh menulis, angka "
+                "yang ia baca tidak bisa diubah oleh pihak yang melaksanakan. Pembatasan "
+                "diperiksa **di lapisan backend** (`auth.PERMISSIONS` + `auth.require()`), "
+                "bukan sekadar dengan menyembunyikan tombol."
             )
         with st.expander("🔑 Username & password"):
             st.markdown(
@@ -713,28 +723,58 @@ def render() -> None:
         with st.expander("🗑️ B10 — Larangan hapus data yang punya riwayat"):
             st.markdown(
                 "- Kamar tidak bisa dihapus jika punya riwayat sewa.\n"
-                "- Penghuni tidak bisa dihapus jika punya catatan sewa.\n"
+                "- Penghuni tidak bisa dihapus jika punya catatan sewa **atau masih terhubung "
+                "dengan akun pengguna** (putuskan/nonaktifkan akunnya lebih dulu).\n"
                 "- Sewa tidak bisa dihapus jika sudah ada pembayaran.\n"
                 "- Pembayaran tidak dihapus permanen: gunakan **Batalkan** dengan alasan."
             )
         with st.expander("🔁 B14 — Satu periode hanya sekali"):
             st.markdown(
-                "Sewa hanya boleh memiliki **satu pembayaran aktif untuk bulan dan tahun yang sama**."
+                "Sewa hanya boleh memiliki **satu pembayaran aktif untuk bulan dan tahun yang sama**. "
+                "Ditegakkan indeks unik parsial `uq_bayar_aktif` pada "
+                "`(id_sewa, periode_bulan, periode_tahun) WHERE dibatalkan = 0`, sehingga periode "
+                "yang **sudah dibatalkan boleh dibayar ulang**."
+            )
+        with st.expander("⚔️ B15 — Jadwal sewa tidak boleh bertabrakan"):
+            st.markdown(
+                "Dua sewa pada kamar yang sama dianggap bentrok bila:\n\n"
+                "```\nmulai_baru <= selesai_lama  DAN  selesai_baru >= mulai_lama\n```\n\n"
+                "Sistem menampilkan sewa yang bentrok dan menyarankan tanggal mulai setelah "
+                "sewa terakhir berakhir. Diperiksa saat **membuat** dan **mengubah** sewa "
+                "(`logic.check_room_conflict()`)."
+            )
+        with st.expander("⚪ Pembatalan transaksi (soft-cancel) — bukan aturan bernomor"):
+            st.markdown(
+                "Pembatalan **tidak menghapus baris**. Yang disimpan: **pembuat**, **pembatal**, "
+                "**waktu pembatalan**, dan **alasan** (alasan **wajib** diisi).\n\n"
+                "- Baris yang dibatalkan tidak dihitung dalam pendapatan, tagihan, maupun KPI.\n"
+                "- Tetap tampil di halaman **Riwayat** dengan label ⚪ Dibatalkan.\n"
+                "- Hanya **Admin** yang boleh membatalkan — Owner bersifat baca-saja.\n"
+                "- Membatalkan **sewa** otomatis mengembalikan status kamar ke **Tersedia**.\n"
+                "- Sewa yang masih punya pembayaran aktif **tidak dapat** dibatalkan; "
+                "batalkan pembayarannya lebih dulu agar jejak keuangannya konsisten."
             )
         with st.expander("🚦 Status kamar otomatis"):
             st.markdown(
-                "**Ditempati** — kamar punya sewa Aktif dengan hari ini di antara tanggal mulai dan selesai. "
+                "**Ditempati** — kamar punya sewa `Aktif` (belum dibatalkan) dengan hari ini "
+                "di antara tanggal mulai dan selesai.\n\n"
                 "**Tersedia** — tidak ada sewa seperti itu."
+            )
+        with st.expander("📄 Status sewa"):
+            st.markdown(
+                "**Aktif** — tanggal selesai belum terlewati.\n\n"
+                "**Selesai** — tanggal selesai sudah terlewati, atau sewa diakhiri lebih awal.\n\n"
+                "**⚪ Dibatalkan** — sewa dibatalkan Admin beserta alasannya (tidak dihitung)."
             )
         with st.expander("💳 Status pembayaran"):
             st.markdown(
-                "**Lunas** pembayaran tercatat · **Belum Dibayar** belum lewat jatuh tempo tanggal 10 · "
-                "**Terlambat** sudah lewat tanggal 10."
-            )
-        with st.expander("⚔️ Deteksi jadwal bertabrakan"):
-            st.markdown(
-                "Bentrok jika **tanggal mulai baru ≤ tanggal selesai lama** DAN "
-                "**tanggal selesai baru ≥ tanggal mulai lama**."
+                "**Lunas** — ada pembayaran aktif untuk periode tersebut.\n\n"
+                "**Belum Dibayar** — belum dibayar dan belum melewati jatuh tempo.\n\n"
+                "**Terlambat** — belum dibayar dan sudah melewati jatuh tempo.\n\n"
+                "**⚪ Dibatalkan** — pernah dicatat lalu dibatalkan; tetap tampil di riwayat "
+                "tetapi tidak dihitung sebagai penerimaan.\n\n"
+                "Jatuh tempo adalah **tanggal 10** setiap bulan. Untuk periode pertama, jatuh "
+                "tempo tidak boleh mendahului tanggal masuk sewa."
             )
         with st.expander("🔢 Format ID otomatis"):
             st.markdown(
@@ -743,6 +783,22 @@ def render() -> None:
                 "| Penghuni | P + 3 digit | P001 |\n"
                 "| Sewa | S + 3 digit | S001 |\n"
                 "| Pembayaran | BY + 3 digit | BY001 |\n"
+            )
+        with st.expander("🏠 Data kamar standar (25 kamar)"):
+            st.markdown(
+                "| Tipe | Nomor | Jumlah | Harga/bulan | Fasilitas |\n|---|---|---|---|---|\n"
+                "| Tipe A | A01–A05 | 5 | Rp1.300.000 | AC, Wi-Fi, kamar mandi dalam |\n"
+                "| Tipe B | B01–B10 | 10 | Rp950.000 | AC, Wi-Fi, kamar mandi luar |\n"
+                "| Tipe C | C01–C10 | 10 | Rp700.000 | Kipas angin, Wi-Fi, kamar mandi luar |\n\n"
+                "Total: **25 kamar**, dibuat otomatis saat database masih kosong."
+            )
+        with st.expander("🧮 Normalisasi basis data"):
+            st.markdown(
+                "**1NF** — setiap kolom berisi satu nilai dan setiap tabel punya primary key.\n\n"
+                "**2NF** — primary key satu kolom, sehingga tidak ada ketergantungan parsial.\n\n"
+                "**3NF** — data penghuni dan kamar tidak diduplikasi di sewa/pembayaran, "
+                "kecuali `harga_bulanan` yang sengaja **disalin sebagai snapshot harga kontrak** "
+                "agar riwayat tidak berubah ketika harga kamar berubah."
             )
 
     # ------------------------------------------------------------------
