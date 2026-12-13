@@ -13,6 +13,7 @@ pengujian cepat: 3 kamar, 2 penghuni, 1 sewa aktif 3 periode, 1 pembayaran.
 from __future__ import annotations
 
 import os
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -57,6 +58,13 @@ def _bangun_data_minimal(db, auth, users) -> None:
         conn.execute(
             "INSERT INTO penghuni (id_penghuni, nama, telepon, telepon_ortu, alamat) "
             "VALUES ('P002','Salsabila Putri','081200000002','081200000012','Jl. Melati 2')"
+        )
+        # P003: penghuni tanpa akun portal dan tanpa riwayat sewa.
+        # Dipakai untuk menguji bahwa penghuni yang tidak tertaut akun
+        # tetap boleh dihapus.
+        conn.execute(
+            "INSERT INTO penghuni (id_penghuni, nama, telepon, telepon_ortu, alamat) "
+            "VALUES ('P003','Belum Terdaftar','081200000003','081200000013','Jl. Melati 3')"
         )
         conn.execute(
             "INSERT INTO sewa (id_sewa, id_penghuni, id_kamar, tanggal_mulai, "
@@ -178,3 +186,28 @@ def login(app_env):
     _login.logout = _logout  # type: ignore[attr-defined]
     yield _login
     _logout()
+
+
+# ---------------------------------------------------------------------------
+# Utilitas bersama
+# ---------------------------------------------------------------------------
+def jumlah_baris(path) -> dict[str, int]:
+    """Snapshot jumlah baris seluruh tabel agar bisa dibandingkan utuh.
+
+    Dipakai untuk membuktikan bahwa aksi yang ditolak benar-benar tidak
+    mengubah data (bukan sekadar tidak menampilkan pesan galat).
+    """
+    conn = sqlite3.connect(path)
+    try:
+        tabel = [
+            r[0]
+            for r in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' "
+                "AND name NOT LIKE 'sqlite_%'"
+            )
+        ]
+        return {
+            t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in tabel
+        }
+    finally:
+        conn.close()

@@ -17,6 +17,8 @@ import pytest
 
 from kospace import auth, db, logic
 
+from conftest import jumlah_baris as _jumlah
+
 
 def _row(path, sql: str, params: tuple = ()) -> tuple | None:
     conn = sqlite3.connect(path)
@@ -171,3 +173,24 @@ def test_jejak_pembatalan_muncul_di_riwayat(app_env, login):
     teks = " ".join(e["keterangan"] for e in peristiwa)
     assert "admin.uji" in teks
     assert "Bukti transfer tidak valid" in teks
+
+
+def test_penghuni_tertaut_akun_tidak_bisa_dihapus(app_env, login):
+    """Penghuni yang masih punya akun portal tidak boleh dihapus.
+
+    Tabel `users` dapat berada di database terpisah (Postgres) sehingga tidak
+    ada FK yang melindungi `users.penghuni_id`. Tanpa pemeriksaan di lapisan
+    logika, penghapusan penghuni akan menyisakan `penghuni_id` yang menunjuk
+    baris yang sudah tidak ada.
+    """
+    login("admin.uji")
+    # P001 tertaut ke akun `penghuni.uji` (lihat fixture conftest).
+    with pytest.raises(logic.BusinessError) as exc:
+        logic.delete_penghuni_aman("P001")
+    assert "penghuni.uji" in str(exc.value)
+
+    # Penghuni tanpa akun tetap boleh dihapus.
+    sebelum = _jumlah(app_env["path"])
+    logic.delete_penghuni_aman("P003")
+    sesudah = _jumlah(app_env["path"])
+    assert sesudah["penghuni"] == sebelum["penghuni"] - 1

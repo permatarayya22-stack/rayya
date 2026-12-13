@@ -161,16 +161,16 @@ pytest
 Keluaran yang diharapkan:
 
 ```text
-======================== 58 passed in 66.97s (0:01:06) ========================
+======================== 59 passed in 65.20s (0:01:05) ========================
 ```
 
-Rincian 58 tes:
+Rincian 59 tes:
 
 | Berkas | Jumlah | Cakupan |
 |---|---:|---|
 | `tests/test_hak_akses.py` | 30 | Login valid/salah, akun menunggu verifikasi, verifikasi hash Argon2, ganti password, penolakan server-side untuk Owner & Penghuni (data DB terbukti tidak berubah), Admin boleh menulis |
 | `tests/test_laporan.py` | 17 | KPI per periode, pemisahan periode vs kondisi kini, pembanding bulan penuh sebelumnya, periode kosong tanpa `ZeroDivisionError`, eksklusi transaksi batal, **kesetaraan 100% dashboard ↔ CSV** |
-| `tests/test_transaksi.py` | 11 | Stempel pembuat, soft-cancel menyimpan 4 kolom audit, penolakan tanpa alasan, kamar kembali `Tersedia` setelah sewa dibatalkan, pembatalan muncul di linimasa |
+| `tests/test_transaksi.py` | 12 | Stempel pembuat, soft-cancel menyimpan 4 kolom audit, penolakan tanpa alasan, kamar kembali `Tersedia` setelah sewa dibatalkan, pembatalan muncul di linimasa, penghuni tertaut akun tidak boleh dihapus |
 
 Untuk berkas tertentu saja:
 
@@ -321,6 +321,10 @@ kospace/
 
 ## 🖼️ Tampilan aplikasi
 
+**Entity Relationship Diagram (ERD)** — 7 tabel, relasi fisik vs relasi logis:
+
+![ERD KOSPACE](docs/tampilan/erd-kospace.jpg)
+
 | Dashboard dengan pemilih periode | Pembayaran yang dibatalkan |
 |---|---|
 | ![Dashboard](docs/tampilan/dashboard-periode.png) | ![Pembayaran dibatalkan](docs/tampilan/pembayaran-dibatalkan.png) |
@@ -417,11 +421,11 @@ Kami mencantumkan sumber rujukan dan penggunaan bantuan AI secara jujur dan terb
 Sebagian kode, tes, dan dokumentasi dalam proyek ini disusun **dengan bantuan asisten AI** (Gemini dan WorkBuddy AI), khususnya untuk:
 
 - penyusunan kerangka matriks izin terpusat (`PERMISSIONS`) dan fungsi `require()`;
-- penulisan 58 tes `pytest` beserta fixture database sementara;
+- penulisan 59 tes `pytest` beserta fixture database sementara;
 - perancangan ulang data simulasi tiga periode;
 - penyuntingan awal dokumen di folder `docs/`.
 
-**Semua keluaran AI telah kami tinjau, uji, dan sesuaikan sendiri.** Keputusan desain — pembagian tugas tiga peran, aturan bisnis, skema basis data, dan pemilihan KPI dashboard — merupakan hasil diskusi kelompok dan bukan keluaran mentah dari AI. Setiap baris kode yang berjalan telah diverifikasi lewat `pytest` (58 tes lulus) dan pengujian black-box manual (23 skenario, lihat `docs/03_hasil_pengujian.md`). Bila terdapat kekeliruan, sepenuhnya menjadi tanggung jawab kelompok.
+**Semua keluaran AI telah kami tinjau, uji, dan sesuaikan sendiri.** Keputusan desain — pembagian tugas tiga peran, aturan bisnis, skema basis data, dan pemilihan KPI dashboard — merupakan hasil diskusi kelompok dan bukan keluaran mentah dari AI. Setiap baris kode yang berjalan telah diverifikasi lewat `pytest` (59 tes lulus) dan pengujian black-box manual (23 skenario, lihat `docs/03_hasil_pengujian.md`). Bila terdapat kekeliruan, sepenuhnya menjadi tanggung jawab kelompok.
 
 ---
 

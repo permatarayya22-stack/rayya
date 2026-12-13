@@ -279,7 +279,7 @@ def render() -> None:
                         disabled=not konfirmasi, key=f"hapus_penghuni_btn_{p['id_penghuni']}",
                     ):
                         try:
-                            logic.delete_penghuni(p["id_penghuni"])
+                            logic.delete_penghuni_aman(p["id_penghuni"])
                             ui.flash("success", f"Penghuni {p['nama']} berhasil dihapus.")
                             st.rerun()
                         except logic.BusinessError as exc:

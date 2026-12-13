@@ -1,7 +1,7 @@
 # 03 · Hasil Pengujian
 
 Dokumen ini memuat **hasil pengujian black-box** (20 skenario manual terhadap
-aplikasi berjalan) dan **hasil pengujian otomatis** (`pytest`, 58 tes).
+aplikasi berjalan) dan **hasil pengujian otomatis** (`pytest`, 59 tes).
 
 Lingkungan pengujian:
 
@@ -72,8 +72,8 @@ tidak pernah tersentuh.
 | `tests/conftest.py` | — | Fixture `app_env` (DB sementara + data uji minimal) dan `login` (sesi pengguna) |
 | `tests/test_hak_akses.py` | 30 | Login, hash password, ganti password, penolakan Owner & Penghuni, kewenangan Admin, **regresi deploy bersih** |
 | `tests/test_laporan.py` | 17 | KPI periode vs kondisi kini, pembatalan, periode kosong, paritas dasbor ↔ CSV |
-| `tests/test_transaksi.py` | 11 | Pencatatan, soft-cancel, jejak audit, pembebasan kamar |
-| **Total** | **58** | |
+| `tests/test_transaksi.py` | 12 | Pencatatan, soft-cancel, jejak audit, pembebasan kamar, penghuni tertaut akun |
+| **Total** | **59** | |
 
 ### 2.3 Pemetaan tes ke kriteria UAS
 
@@ -94,7 +94,7 @@ tidak pernah tersentuh.
 platform win32 -- Python 3.13.14, pytest-9.2.0, pluggy-1.7.0
 rootdir: C:\Users\ASUS\Downloads\kospace
 plugins: anyio-4.16.0
-collected 58 items
+collected 59 items
 
 tests/test_hak_akses.py::test_login_berhasil_mengembalikan_peran PASSED  [  1%]
 tests/test_hak_akses.py::test_login_owner_dikenali_sebagai_owner PASSED  [  3%]
@@ -153,7 +153,7 @@ tests/test_transaksi.py::test_pembayaran_dibatalkan_tidak_dihitung_pendapatan PA
 tests/test_transaksi.py::test_sewa_dibatalkan_tidak_membuat_tagihan_palsu PASSED [ 98%]
 tests/test_transaksi.py::test_jejak_pembatalan_muncul_di_riwayat PASSED  [100%]
 
-======================== 58 passed in 66.97s (0:01:06) =========================
+======================== 59 passed in 65.20s (0:01:05) =========================
 ```
 
 ### 2.5 Catatan desain pengujian
@@ -176,7 +176,7 @@ tests/test_transaksi.py::test_jejak_pembatalan_muncul_di_riwayat PASSED  [100%]
 
 ## 3. Perbaikan yang Ditemukan Saat Pengujian
 
-Pengujian otomatis dan simulasi deploy bersih menemukan **lima cacat nyata** yang kemudian diperbaiki:
+Pengujian otomatis dan simulasi deploy bersih menemukan **enam cacat nyata** yang kemudian diperbaiki:
 
 | # | Cacat | Dampak | Perbaikan |
 |---|---|---|---|
@@ -185,10 +185,17 @@ Pengujian otomatis dan simulasi deploy bersih menemukan **lima cacat nyata** yan
 | 3 | `seed_demo_users()` memanggil `require_admin()` tanpa memeriksa ada/tidaknya sesi | Saat bootstrap (belum ada sesi) akun demo selalu gagal dibuat secara senyap | Pemeriksaan hanya dijalankan bila ada pengguna aktif — pola sama dengan `logic._wajib_operasional` |
 | 4 | `users.connection()` melempar `RuntimeError("DATABASE_URL belum diatur.")` bila env & secrets kosong | **Aplikasi gagal start di Streamlit Cloud** yang tidak menyetel `DATABASE_URL`, padahal README menjanjikan fallback SQLite | `users.database_url()` kini jatuh ke `sqlite:///<BASE_DIR>/kospace.db`; diuji `test_database_url_jatuh_ke_sqlite_lokal` |
 | 5 | Blok penanganan galat `seed_demo()` memanggil `db.log()` tanpa argumen koneksi | Saat akun pelengkap gagal dibuat, `TypeError: log() missing 1 required positional argument` menutupi galat asli dan menggagalkan seluruh seed | Galat akun pelengkap dicatat ke `stderr` tanpa menyentuh database; diuji `test_seed_demo_tidak_gagal_tanpa_akun_terkonfigurasi` |
+| 6 | `logic.delete_penghuni()` hanya memeriksa riwayat sewa (B10), **tidak** memeriksa tautan akun | Tabel `users` tidak memiliki FK ke `penghuni` (lintas database), sehingga penghuni yang masih punya akun portal bisa dihapus dan menyisakan `users.penghuni_id` yang menunjuk baris hilang | Ditambah `logic.delete_penghuni_aman()` yang menolak penghuni tertaut akun; halaman Penghuni memakainya; diuji `test_penghuni_tertaut_akun_tidak_bisa_dihapus` |
 
 Cacat 4 dan 5 hanya muncul saat aplikasi dijalankan **tanpa** `DATABASE_URL` dan
 **tanpa** `scripts/akun_demo.py` — kondisi persis seperti deploy Streamlit Cloud
 yang baru. Keduanya kini dijaga oleh tes regresi tersendiri.
+
+Cacat 6 berasal dari penelaahan ERD: `users.penghuni_id` ternyata **bukan**
+foreign key fisik (`PRAGMA foreign_key_list(users)` mengembalikan kosong),
+sehingga aturan "satu penghuni ≤ satu akun aktif" hanya dijaga di lapisan
+logika. Pemeriksaan yang sama belum ada pada jalur hapus penghuni, dan itu
+sekarang diperbaiki.
 
 Selain itu, penulisan akun `calon.penghuni` dipindahkan **ke luar** blok
 transaksi `db.connection()` karena modul `users` membuka koneksi SQLite kedua

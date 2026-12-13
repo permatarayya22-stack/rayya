@@ -438,6 +438,26 @@ def delete_penghuni(id_penghuni) -> None:
         db.log(conn, "Hapus", "Penghuni", f"{id_penghuni} · {orang['nama']}")
 
 
+def delete_penghuni_aman(id_penghuni) -> None:
+    """Hapus penghuni **hanya bila** tidak tertaut ke akun pengguna.
+
+    Tabel `users` dapat berada di database terpisah (Postgres) sehingga tidak
+    ada foreign key yang menjaga `users.penghuni_id`. Tanpa pemeriksaan ini,
+    menghapus penghuni yang masih punya akun portal akan menyisakan
+    `users.penghuni_id` yang menunjuk baris yang sudah tidak ada.
+    """
+    from . import users as _users
+
+    _wajib_operasional("Menghapus penghuni")
+    akun = _users.find_by_penghuni(id_penghuni)
+    if akun is not None:
+        raise BusinessError(
+            f"Penghuni ini masih terhubung dengan akun {akun['username']}. "
+            "Putuskan atau nonaktifkan akun tersebut lebih dulu."
+        )
+    delete_penghuni(id_penghuni)
+
+
 # ---------------------------------------------------------------------------
 # Sewa & jadwal
 # ---------------------------------------------------------------------------

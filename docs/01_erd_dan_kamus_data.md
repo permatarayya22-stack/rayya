@@ -8,13 +8,22 @@ mengikuti dialek SQLite (tipe deklaratif); skema versi saat ini adalah **1.3**.
 
 ## 1. Entity Relationship Diagram
 
+### 1.1 Gambar ERD (ABT-3D)
+
+![ERD KOSPACE](tampilan/erd-kospace.jpg)
+
+*Diagram ERD KOSPACE — Skema basis data SQLite dengan pembedaan relasi fisik
+(FK, `ON DELETE RESTRICT`) dan relasi logis (garis putus-putus).*
+
+### 1.2 Notasi Mermaid (versi sumber, dapat digenerate ulang)
+
 ```mermaid
 erDiagram
     KAMAR ||--o{ SEWA : "ditempati oleh"
     PENGHUNI ||--o{ SEWA : "menyewa"
     SEWA ||--o{ PEMBAYARAN : "dibayar melalui"
-    PENGHUNI |o--o{ USERS : "akun portal"
-    USERS ||--o{ LOG_AKTIVITAS : "pelaku"
+    PENGHUNI ||--o| USERS : "akun portal"
+    USERS ||..o{ LOG_AKTIVITAS : "pelaku (username)"
 
     KAMAR {
         TEXT id_kamar PK
@@ -73,7 +82,7 @@ erDiagram
         TEXT telepon
         TEXT password_hash
         TEXT role
-        TEXT penghuni_id FK
+        TEXT penghuni_id "logis, bukan FK"
         TEXT status_akun
         INTEGER harus_ganti_password
         INTEGER is_active
@@ -90,7 +99,7 @@ erDiagram
         TEXT aksi
         TEXT entitas
         TEXT keterangan
-        TEXT pengguna
+        TEXT pengguna "username pelaku"
     }
 
     META {
@@ -106,14 +115,30 @@ erDiagram
 | `kamar` → `sewa` | 1 : N | `RESTRICT` | Kamar yang punya riwayat sewa tidak dapat dihapus (B10) |
 | `penghuni` → `sewa` | 1 : N | `RESTRICT` | Penghuni berjejak transaksi tidak dapat dihapus (B10) |
 | `sewa` → `pembayaran` | 1 : N | `RESTRICT` | Pembayaran selalu terikat pada satu kontrak |
-| `users.penghuni_id` → `penghuni` | N : 1 (nullable) | — | `NULL` untuk Owner/Admin dan akun yang belum diverifikasi |
-| `users` → `log_aktivitas` | 1 : N (longgar) | — | Kolom `log_aktivitas.pengguna` menyimpan **username** pelaku, bukan FK fisik, agar log tetap utuh walau akun dihapus |
+| `users.penghuni_id` → `penghuni` | **logis**, bukan FK fisik | — | `NULL` untuk Owner/Admin dan akun yang belum diverifikasi. Aturan "satu penghuni ≤ satu akun aktif" dijaga `auth.approve_registration()`, bukan oleh mesin DB |
 
 > **Catatan kardinalitas `penghuni` ↔ `users`:** satu baris `penghuni` boleh
-> tidak punya akun (`|o`), dan satu akun hanya boleh tertaut ke satu baris
-> penghuni. Penghuni tanpa akun adalah kondisi normal — portal bersifat
-> opsional. Tautan ganda ke akun aktif lain ditolak di lapisan logika
-> (`auth.approve_registration`).
+> **tidak** punya akun, dan satu baris `penghuni` boleh punya **maksimal satu**
+> akun aktif — bukan boleh banyak. Aturan ini ditegakkan di lapisan logika
+> (`auth.approve_registration()` menolak bila penghuni sudah tertaut ke akun
+> aktif lain), **bukan** oleh foreign key database.
+>
+> **Mengapa `users` tidak memakai FK?** Tabel `users` dapat berada di database
+> yang berbeda dari tabel bisnis: di produksi, `users` berada di Supabase
+> Postgres sementara `kamar`/`sewa`/`pembayaran` berada di SQLite. Karena itu
+> `db.py` tidak pernah mendeklarasikan FK dari `users`, dan `PRAGMA
+> foreign_key_list(users)` mengembalikan kosong. Konsekuensinya, `users`
+> **tidak memiliki `ON DELETE RESTRICT`** — penghapusan penghuni tidak
+> otomatis ditolak oleh mesin DB, melainkan dicek di
+> `logic.delete_penghuni_aman()`, yang menolak penghuni yang masih tertaut ke
+> sebuah akun (dengan menyebut username akunnya) sebelum memeriksa riwayat
+> sewa (aturan B10). Nama fungsi lama `delete_penghuni()` dipertahankan untuk
+> kompatibilitas, namun **antarmuka pengguna memakai varian `_aman`**.
+>
+> **Relasi `users` → `log_aktivitas` juga logis.** `log_aktivitas.pengguna`
+> menyimpan **username** sebagai teks, bukan `id_user`. Dengan begitu log
+> tetap terbaca dan utuh walaupun akunnya dihapus atau dinonaktifkan
+> — inilah alasan jejak audit tidak memakai FK.
 
 > `PRAGMA foreign_keys = ON` diaktifkan pada setiap koneksi (`kospace/db.py`),
 > sehingga aturan di atas benar-benar ditegakkan oleh mesin basis data, bukan
@@ -213,7 +238,7 @@ tanpa menghapus riwayat (U02 & U06).
 | `telepon` | TEXT | NULL | — | Nomor telepon akun |
 | `password_hash` | TEXT | NOT NULL | — | **Hash Argon2id**, bukan teks biasa. Tidak pernah ditampilkan |
 | `role` | TEXT | NOT NULL | `'penghuni'` | `owner` \| `admin` \| `penghuni` |
-| `penghuni_id` | TEXT | NULL | — | FK logis → `penghuni.id_penghuni`; wajib untuk akun Penghuni |
+| `penghuni_id` | TEXT | NULL | — | **Relasi logis** → `penghuni.id_penghuni` (bukan FK fisik); wajib untuk akun Penghuni, `NULL` untuk Owner/Admin |
 | `status_akun` | TEXT | NOT NULL | `'Menunggu Verifikasi'` | `Aktif` \| `Menunggu Verifikasi` \| `Ditolak` \| `Nonaktif` |
 | `harus_ganti_password` | INTEGER | NOT NULL | `0` | `1` = paksa ganti password saat login berikutnya |
 | `is_active` | INTEGER | NOT NULL | `1` | Kolom warisan (dipertahankan untuk kompatibilitas migrasi) |
