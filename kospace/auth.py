@@ -379,11 +379,15 @@ def seed_initial_accounts() -> list[str]:
     return dibuat
 
 
-def reset_initial_accounts() -> list[str]:
+def reset_initial_accounts(timpa_password: bool = False) -> list[str]:
     """Buat ulang akun awal bila terhapus (mis. database akun di-reset).
 
-    Password dikembalikan ke nilai awal dan pengguna wajib mengganti password
-    pada login berikutnya. Hanya dijalankan manual dari panel Owner.
+    Secara default akun yang SUDAH ADA tidak disentuh sama sekali, supaya
+    password baru yang sudah diganti pengguna tidak ikut terhapus.
+
+    `timpa_password=True` hanya dipakai bila pemilik sistem memang lupa
+    password-nya: password dikembalikan ke nilai awal dan pengguna wajib
+    menggantinya pada login berikutnya. Aksi ini tidak boleh otomatis.
     """
     from . import db
 
@@ -391,6 +395,9 @@ def reset_initial_accounts() -> list[str]:
     for nama, username, sandi, role in SEED_ACCOUNTS:
         row = users.find_by_username(username)
         if row is not None:
+            if not timpa_password:
+                # Akun sudah ada: biarkan apa adanya (password milik pengguna).
+                continue
             users.set_password_hash(row["id"], hash_password(sandi), harus_ganti=True)
             users.set_status(row["id"], STATUS_AKTIF)
             users.link_penghuni(row["id"], None)

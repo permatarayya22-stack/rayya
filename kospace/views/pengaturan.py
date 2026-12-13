@@ -246,8 +246,8 @@ def render_akun_admin() -> None:
     st.write("")
     with st.expander("🔁 Akun awal Owner & Admin"):
         st.caption(
-            "Membuat ulang akun awal (jika terhapus) atau mengembalikan password awalnya. "
-            "Semua akun yang diproses wajib mengganti password saat login berikutnya."
+            "Membuat ulang akun awal yang hilang. **Akun yang masih ada tidak diubah**, "
+            "sehingga password yang sudah Anda ganti tetap berlaku."
         )
         st.dataframe(
             [
@@ -257,14 +257,47 @@ def render_akun_admin() -> None:
             hide_index=True,
             width="stretch",
         )
-        if st.button("Siapkan ulang akun awal", key="btn_seed_awal"):
+        if st.button("Buat akun awal yang hilang", key="btn_seed_awal"):
             try:
                 hasil = auth.reset_initial_accounts()
             except Exception:
                 st.error("Gagal menyiapkan akun awal. Periksa koneksi database.")
             else:
-                ui.flash("success", "Akun awal disiapkan: " + ", ".join(hasil))
+                if hasil:
+                    ui.flash("success", "Akun awal dibuat: " + ", ".join(hasil))
+                else:
+                    ui.flash(
+                        "info",
+                        "Semua akun awal sudah ada. Tidak ada yang diubah.",
+                    )
                 st.rerun()
+
+        st.divider()
+        with st.form("form_timpa_akun_awal", clear_on_submit=True):
+            st.warning(
+                "**Hanya bila Anda lupa password.** Tindakan di bawah ini "
+                "mengembalikan password Owner & Admin ke password awal dan "
+                "menghapus password yang sekarang. Setelah itu semua wajib "
+                "mengganti password saat login."
+            )
+            konfirmasi = st.text_input(
+                "Ketik `TIMPA` untuk melanjutkan", key="input_timpa_akun_awal"
+            )
+            timpa = st.form_submit_button("Kembalikan ke password awal")
+        if timpa:
+            if str(konfirmasi or "").strip().upper() != "TIMPA":
+                st.error("Konfirmasi tidak sesuai. Ketik TIMPA (huruf besar).")
+            else:
+                try:
+                    hasil = auth.reset_initial_accounts(timpa_password=True)
+                except Exception:
+                    st.error("Gagal menyiapkan akun awal. Periksa koneksi database.")
+                else:
+                    ui.flash(
+                        "success",
+                        "Password dikembalikan ke nilai awal: " + ", ".join(hasil),
+                    )
+                    st.rerun()
 
 
 # ---------------------------------------------------------------------------
