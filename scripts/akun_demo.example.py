@@ -26,4 +26,6 @@ PASSWORD_AWAL: dict[str, str] = {
     # Akun demo Penghuni (opsional; bila kosong akun demo dilewati).
     "PENGHUNI_INTAN": "",
     "PENGHUNI_SALSA": "",
+    # Akun calon penghuni berstatus "Menunggu Verifikasi" (bahan uji Admin).
+    "CALON_PENGHUNI": "",
 }

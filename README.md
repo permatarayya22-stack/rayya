@@ -55,8 +55,10 @@ Silakan pakai akun berikut untuk menguji aplikasi. **Semua akun wajib mengganti 
 | **Admin** | `admin.alya` | `admin1alya#kospace` | Alya |
 | **Admin** | `admin.shintia` | `admin1shintia#kospace` | Shintia |
 | **Penghuni** | `penghuni.intan` | `penghuni1intan#kospace` | Intan Permata |
+| **Penghuni** | `penghuni.salsa` | `penghuni1salsa#kospace` | Salsabila Putri |
+| **Calon Penghuni** | `calon.penghuni` | `calon1penghuni#kospace` | status *Menunggu Verifikasi* — bahan uji menu Verifikasi |
 
-> **Catatan keamanan.** Password di atas **tidak ditulis di dalam kode aplikasi**. Sumbernya adalah `scripts/akun_demo.py` (sudah masuk `.gitignore`) atau variabel environment `KOSPACE_SEED_PASSWORD_<KUNCI>`. Untuk instalasi baru, salin `scripts/akun_demo.example.py` menjadi `scripts/akun_demo.py`, atau isi Secrets di Streamlit Cloud. Jika tidak ada nilai sama sekali, aplikasi tetap berjalan dan hanya melewati pembuatan akun awal.
+> **Catatan keamanan.** Password di atas **tidak ditulis di dalam kode aplikasi**. Sumbernya adalah `scripts/akun_demo.py` (sudah masuk `.gitignore`) atau variabel environment `KOSPACE_SEED_PASSWORD_<KUNCI>`. Untuk instalasi baru, salin `scripts/akun_demo.example.py` menjadi `scripts/akun_demo.py`, atau isi Secrets di Streamlit Cloud. Jika tidak ada nilai sama sekali, aplikasi **tetap berjalan** (memakai `kospace.db` lokal, data simulasi tetap terisi) dan hanya melewati pembuatan akun — halaman login lalu menampilkan *"Username atau password salah."* sampai Anda mengisi password. Perilaku ini diuji oleh `test_database_url_jatuh_ke_sqlite_lokal` dan `test_seed_demo_tidak_gagal_tanpa_akun_terkonfigurasi`.
 
 ### Ringkasan hak akses
 
@@ -159,14 +161,14 @@ pytest
 Keluaran yang diharapkan:
 
 ```text
-======================= 56 passed in 111.25s (0:01:51) =======================
+======================== 58 passed in 66.97s (0:01:06) ========================
 ```
 
-Rincian 56 tes:
+Rincian 58 tes:
 
 | Berkas | Jumlah | Cakupan |
 |---|---:|---|
-| `tests/test_hak_akses.py` | 28 | Login valid/salah, akun menunggu verifikasi, verifikasi hash Argon2, ganti password, penolakan server-side untuk Owner & Penghuni (data DB terbukti tidak berubah), Admin boleh menulis |
+| `tests/test_hak_akses.py` | 30 | Login valid/salah, akun menunggu verifikasi, verifikasi hash Argon2, ganti password, penolakan server-side untuk Owner & Penghuni (data DB terbukti tidak berubah), Admin boleh menulis |
 | `tests/test_laporan.py` | 17 | KPI per periode, pemisahan periode vs kondisi kini, pembanding bulan penuh sebelumnya, periode kosong tanpa `ZeroDivisionError`, eksklusi transaksi batal, **kesetaraan 100% dashboard ↔ CSV** |
 | `tests/test_transaksi.py` | 11 | Stempel pembuat, soft-cancel menyimpan 4 kolom audit, penolakan tanpa alasan, kamar kembali `Tersedia` setelah sewa dibatalkan, pembatalan muncul di linimasa |
 
@@ -364,6 +366,7 @@ Seluruh tangkapan layar lain ada di [`docs/tampilan`](docs/tampilan).
    # Opsional — akun demo Penghuni (dilewati bila kosong)
    KOSPACE_SEED_PASSWORD_PENGHUNI_INTAN = "penghuni1intan#kospace"
    KOSPACE_SEED_PASSWORD_PENGHUNI_SALSA = "penghuni1salsa#kospace"
+   KOSPACE_SEED_PASSWORD_CALON_PENGHUNI = "calon1penghuni#kospace"
    ```
 
 4. Simpan. Streamlit Cloud akan melakukan **redeploy otomatis** setiap kali ada commit baru ke `main`.
@@ -414,11 +417,11 @@ Kami mencantumkan sumber rujukan dan penggunaan bantuan AI secara jujur dan terb
 Sebagian kode, tes, dan dokumentasi dalam proyek ini disusun **dengan bantuan asisten AI** (Gemini dan WorkBuddy AI), khususnya untuk:
 
 - penyusunan kerangka matriks izin terpusat (`PERMISSIONS`) dan fungsi `require()`;
-- penulisan 56 tes `pytest` beserta fixture database sementara;
+- penulisan 58 tes `pytest` beserta fixture database sementara;
 - perancangan ulang data simulasi tiga periode;
 - penyuntingan awal dokumen di folder `docs/`.
 
-**Semua keluaran AI telah kami tinjau, uji, dan sesuaikan sendiri.** Keputusan desain — pembagian tugas tiga peran, aturan bisnis, skema basis data, dan pemilihan KPI dashboard — merupakan hasil diskusi kelompok dan bukan keluaran mentah dari AI. Setiap baris kode yang berjalan telah diverifikasi lewat `pytest` (56 tes lulus) dan pengujian black-box manual (23 skenario, lihat `docs/03_hasil_pengujian.md`). Bila terdapat kekeliruan, sepenuhnya menjadi tanggung jawab kelompok.
+**Semua keluaran AI telah kami tinjau, uji, dan sesuaikan sendiri.** Keputusan desain — pembagian tugas tiga peran, aturan bisnis, skema basis data, dan pemilihan KPI dashboard — merupakan hasil diskusi kelompok dan bukan keluaran mentah dari AI. Setiap baris kode yang berjalan telah diverifikasi lewat `pytest` (58 tes lulus) dan pengujian black-box manual (23 skenario, lihat `docs/03_hasil_pengujian.md`). Bila terdapat kekeliruan, sepenuhnya menjadi tanggung jawab kelompok.
 
 ---
 

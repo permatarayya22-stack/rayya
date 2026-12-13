@@ -1508,20 +1508,22 @@ def seed_demo() -> None:
         from . import auth as _auth
 
         if _auth.users.find_by_username("calon.penghuni") is None:
-            _auth.users.insert_user(
-                "calon.penghuni",
-                _auth.hash_password("CalonPenghuni2026!"),
-                _auth.ROLE_PENGHUNI,
-                penghuni_id=None,
-                nama="Calon Penghuni Baru",
-                telepon="081200000099",
-                status_akun=_auth.STATUS_MENUNGGU,
-            )
+            _sandi_calon = _auth._kunci_password("CALON_PENGHUNI")
+            if _sandi_calon:
+                _auth.users.insert_user(
+                    "calon.penghuni",
+                    _auth.hash_password(_sandi_calon),
+                    _auth.ROLE_PENGHUNI,
+                    penghuni_id=None,
+                    nama="Calon Penghuni Baru",
+                    telepon="081200000099",
+                    status_akun=_auth.STATUS_MENUNGGU,
+                )
     except Exception as exc:  # tabel users bisa berada di DB terpisah
-        db.log(
-            "Sistem", "Data simulasi",
-            f"Akun calon penghuni dilewati: {type(exc).__name__}: {exc}",
-        )
+        # Catatan: `db.log()` butuh koneksi, dan pada titik ini koneksi utama
+        # sudah ditutup. Kegagalan akun pelengkap tidak boleh menggagalkan seed,
+        # jadi cukup dicatat ke stderr tanpa menyentuh database.
+        print(f"[seed_demo] Akun calon penghuni dilewati: {type(exc).__name__}: {exc}")
 
     refresh_statuses()
     db.set_meta("demo_data", "1")

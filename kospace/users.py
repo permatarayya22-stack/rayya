@@ -93,6 +93,8 @@ def database_url() -> str | None:
 
     Urutan prioritas: environment variable lebih dulu (memudahkan pengujian
     lokal dan override sementara), lalu Streamlit secrets (produksi/cloud).
+    Bila keduanya kosong, aplikasi tetap harus jalan: pakai SQLite lokal
+    `kospace.db` di folder proyek (perilaku yang dijanjikan README).
     """
     env = (os.environ.get("DATABASE_URL") or "").strip()
     if env:
@@ -103,7 +105,8 @@ def database_url() -> str | None:
             url = st.secrets["DATABASE_URL"]
     except Exception:
         url = None
-    return (str(url).strip() if url else "") or None
+    bersih = str(url).strip() if url else ""
+    return bersih or f"{SQLITE_PREFIX}{BASE_DIR / 'kospace.db'}"
 
 
 def is_sqlite() -> bool:
