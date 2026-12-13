@@ -13,7 +13,8 @@ erDiagram
     KAMAR ||--o{ SEWA : "ditempati oleh"
     PENGHUNI ||--o{ SEWA : "menyewa"
     SEWA ||--o{ PEMBAYARAN : "dibayar melalui"
-    PENGHUNI ||--o| USERS : "akun portal"
+    PENGHUNI |o--o{ USERS : "akun portal"
+    USERS ||--o{ LOG_AKTIVITAS : "pelaku"
 
     KAMAR {
         TEXT id_kamar PK
@@ -57,22 +58,30 @@ erDiagram
         TEXT tanggal_bayar
         INTEGER nominal
         TEXT status_pembayaran
-        INTEGER dibatalkan
-        TEXT alasan_batal
-        TEXT dibatalkan_pada
         TEXT dibuat_oleh
         TEXT dibuat_pada
+        INTEGER dibatalkan
+        TEXT alasan_batal
         TEXT dibatalkan_oleh
+        TEXT dibatalkan_pada
     }
 
     USERS {
         INTEGER id PK
         TEXT nama
         TEXT username UK
+        TEXT telepon
         TEXT password_hash
         TEXT role
         TEXT penghuni_id FK
         TEXT status_akun
+        INTEGER harus_ganti_password
+        INTEGER is_active
+        INTEGER failed_attempts
+        TEXT locked_until
+        TEXT created_at
+        TEXT updated_at
+        TEXT last_login_at
     }
 
     LOG_AKTIVITAS {
@@ -98,6 +107,13 @@ erDiagram
 | `penghuni` → `sewa` | 1 : N | `RESTRICT` | Penghuni berjejak transaksi tidak dapat dihapus (B10) |
 | `sewa` → `pembayaran` | 1 : N | `RESTRICT` | Pembayaran selalu terikat pada satu kontrak |
 | `users.penghuni_id` → `penghuni` | N : 1 (nullable) | — | `NULL` untuk Owner/Admin dan akun yang belum diverifikasi |
+| `users` → `log_aktivitas` | 1 : N (longgar) | — | Kolom `log_aktivitas.pengguna` menyimpan **username** pelaku, bukan FK fisik, agar log tetap utuh walau akun dihapus |
+
+> **Catatan kardinalitas `penghuni` ↔ `users`:** satu baris `penghuni` boleh
+> tidak punya akun (`|o`), dan satu akun hanya boleh tertaut ke satu baris
+> penghuni. Penghuni tanpa akun adalah kondisi normal — portal bersifat
+> opsional. Tautan ganda ke akun aktif lain ditolak di lapisan logika
+> (`auth.approve_registration`).
 
 > `PRAGMA foreign_keys = ON` diaktifkan pada setiap koneksi (`kospace/db.py`),
 > sehingga aturan di atas benar-benar ditegakkan oleh mesin basis data, bukan
