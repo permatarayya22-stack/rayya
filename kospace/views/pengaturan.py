@@ -703,7 +703,7 @@ def render() -> None:
             st.markdown(
                 "- Halaman Daftar hanya membuat akun berperan **Penghuni**.\n"
                 "- Status awal **Menunggu Verifikasi**; akun belum dapat masuk ke dashboard.\n"
-                "- Owner/Admin mencocokkan pendaftar dengan data **Penghuni** yang sudah ada lalu "
+                "- **Admin** mencocokkan pendaftar dengan data **Penghuni** yang sudah ada lalu "
                 "menghubungkannya. Data penghuni **tidak** dibuat ganda.\n"
                 "- Pendaftaran yang tidak sesuai dapat **ditolak**."
             )
@@ -837,7 +837,7 @@ def render() -> None:
                   <li>Dashboard berbeda per peran</li>
                   <li>Tiga peran: Owner, Admin, Penghuni</li>
                   <li>Pendaftaran akun Penghuni + verifikasi</li>
-                  <li>Pengelolaan akun Admin oleh Owner</li>
+                  <li>Pengelolaan akun Admin & Penghuni oleh Admin</li>
                   <li>Ganti & reset password dengan aturan peran</li>
                   <li>Data kamar, penghuni, sewa, dan pembayaran</li>
                   <li>Pembayaran per periode + status otomatis</li>

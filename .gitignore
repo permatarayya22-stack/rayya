@@ -36,3 +36,10 @@ preview.db-shm
 kospace_extract.txt
 .DS_Store
 Thumbs.db
+
+# Artefak browser automation (playwright-cli)
+.playwright-cli/
+live*.yaml
+reg*.yaml
+src.yaml
+cloud.yaml

@@ -62,7 +62,7 @@ def _render_daftar() -> None:
     st.caption(
         "Pendaftaran hanya untuk akun **Penghuni**. Akun baru berstatus "
         "**Menunggu Verifikasi** dan baru bisa dipakai masuk setelah disetujui "
-        "Owner atau Admin. Pendaftaran akun tidak otomatis menjadikan Anda "
+        "Admin. Pendaftaran akun tidak otomatis menjadikan Anda "
         "penghuni aktif kos."
     )
 
@@ -92,7 +92,7 @@ def _render_daftar() -> None:
             ui.flash(
                 "success",
                 f"Pendaftaran akun {row['username']} berhasil. Status: **Menunggu Verifikasi**. "
-                "Akun dapat dipakai setelah Owner atau Admin menyetujui pendaftaran Anda.",
+                "Akun dapat dipakai setelah Admin menyetujui pendaftaran Anda.",
             )
             st.session_state["_tab_target_Masuk"] = _STATUS
             st.rerun()
@@ -131,7 +131,7 @@ def _render_status() -> None:
         if status == auth.STATUS_MENUNGGU:
             st.info(
                 f"Akun **{row['username']}** ({label}) sedang **Menunggu Verifikasi**. "
-                "Owner atau Admin akan memeriksa dan mencocokkan data Anda. "
+                "Admin akan memeriksa dan mencocokkan data Anda. "
                 "Anda belum dapat masuk ke dashboard."
             )
         elif status == auth.STATUS_AKTIF:

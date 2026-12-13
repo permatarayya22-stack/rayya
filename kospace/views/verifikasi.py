@@ -150,7 +150,7 @@ def render() -> None:
     with st.expander("➕ Data penghuni belum ada? Tambahkan dulu"):
         st.caption(
             "Bila orang tersebut memang belum terdaftar sebagai penghuni, tambahkan lewat "
-            "menu **👤 Penghuni → ➕ Tambah penghuni** (Owner/Admin). Setelah tersimpan, "
+            "menu **👤 Penghuni → ➕ Tambah penghuni** (Admin). Setelah tersimpan, "
             "kembali ke halaman ini untuk menghubungkan akun."
         )
         if st.button("Buka menu Penghuni", key="btn_ke_penghuni"):

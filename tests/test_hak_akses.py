@@ -385,3 +385,64 @@ def test_seed_demo_tidak_gagal_tanpa_akun_terkonfigurasi(app_env):
     logic.seed_demo()  # tidak boleh melempar
     jumlah_sesudah = _jumlah(app_env["path"])
     assert jumlah_sesudah["kamar"] >= jumlah_sebelum["kamar"]
+
+
+# ---------------------------------------------------------------------------
+# Regresi: teks UI tidak boleh lagi menjanjikan hak tulis bagi Owner
+# ---------------------------------------------------------------------------
+# cacat #7 - beberapa halaman masih menyebut Owner sebagai pelaku tindakan
+# tulis ("Owner membuat/menonaktifkan akun", "disetujui Owner atau Admin").
+# Kode sudah menolak Owner di backend, jadi ini murni soal teks yang
+# menyesatkan pembaca (dan dosen saat review dokumentasi).
+
+_TEKST_YANG_TIDAK_BOLEH_MUNCUL = (
+    "akses penuh",
+    "membuat & menonaktifkan akun Admin",
+    "reset password Admin/Penghuni",
+    "disetujui Owner atau Admin",
+    "Owner atau Admin akan memeriksa",
+    "Owner/Admin mencocokkan pendaftar",
+    "Pengelolaan akun Admin oleh Owner",
+    "Tambah penghuni** (Owner/Admin)",
+)
+
+
+@pytest.mark.parametrize("nama_berkas", [
+    "kospace/views/pengaturan.py",
+    "kospace/views/login.py",
+    "kospace/views/verifikasi.py",
+])
+def test_tidak_ada_teks_yang_memberi_hak_tulis_ke_owner(nama_berkas):
+    """Owner adalah peran baca-saja - teks UI tidak boleh menjanjikan hak tulis."""
+    from pathlib import Path
+
+    sumber = (Path(__file__).resolve().parent.parent / nama_berkas).read_text(
+        encoding="utf-8"
+    )
+    for frasa in _TEKST_YANG_TIDAK_BOLEH_MUNCUL:
+        assert frasa not in sumber, (
+            f"{nama_berkas} masih memuat frasa '{frasa}' yang menjanjikan "
+            "hak tulis bagi Owner (peran baca-saja)."
+        )
+
+
+def test_owner_tidak_punya_hak_tulis_di_permission_matrix():
+    """Matriks izin harus tetap menaruh semua aksi tulis pada Admin."""
+    for aksi in (
+        "kamar.tulis", "penghuni.tulis", "sewa.tulis", "pembayaran.tulis",
+        "transaksi.batal", "verifikasi.kelola", "akun.kelola", "database.kelola",
+    ):
+        assert auth.ROLE_OWNER not in auth.PERMISSIONS[aksi], (
+            f"{aksi} tidak boleh diberikan kepada Owner."
+        )
+        assert auth.ROLE_ADMIN in auth.PERMISSIONS[aksi], (
+            f"{aksi} harus bisa dilakukan Admin."
+        )
+
+
+def test_owner_tidak_bisa_mengelola_akun_walau_memaksa_aksi():
+    """Owner ditolak di backend saat mencoba kelola akun lain."""
+    from kospace.auth import AuthorizationError
+
+    with pytest.raises(AuthorizationError):
+        auth.require_admin("Membuat akun Admin")

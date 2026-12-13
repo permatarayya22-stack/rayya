@@ -1,7 +1,7 @@
 # 03 · Hasil Pengujian
 
 Dokumen ini memuat **hasil pengujian black-box** (20 skenario manual terhadap
-aplikasi berjalan) dan **hasil pengujian otomatis** (`pytest`, 59 tes).
+aplikasi berjalan) dan **hasil pengujian otomatis** (`pytest`, 64 tes).
 
 Lingkungan pengujian:
 
@@ -70,10 +70,10 @@ tidak pernah tersentuh.
 | Berkas | Jumlah tes | Cakupan |
 |---|---:|---|
 | `tests/conftest.py` | — | Fixture `app_env` (DB sementara + data uji minimal) dan `login` (sesi pengguna) |
-| `tests/test_hak_akses.py` | 30 | Login, hash password, ganti password, penolakan Owner & Penghuni, kewenangan Admin, **regresi deploy bersih** |
+| `tests/test_hak_akses.py` | 35 | Login, hash password, ganti password, penolakan Owner & Penghuni, kewenangan Admin, **regresi deploy bersih**, **regresi teks hak akses Owner** |
 | `tests/test_laporan.py` | 17 | KPI periode vs kondisi kini, pembatalan, periode kosong, paritas dasbor ↔ CSV |
 | `tests/test_transaksi.py` | 12 | Pencatatan, soft-cancel, jejak audit, pembebasan kamar, penghuni tertaut akun |
-| **Total** | **59** | |
+| **Total** | **64** | |
 
 ### 2.3 Pemetaan tes ke kriteria UAS
 
@@ -94,7 +94,7 @@ tidak pernah tersentuh.
 platform win32 -- Python 3.13.14, pytest-9.2.0, pluggy-1.7.0
 rootdir: C:\Users\ASUS\Downloads\kospace
 plugins: anyio-4.16.0
-collected 59 items
+collected 64 items
 
 tests/test_hak_akses.py::test_login_berhasil_mengembalikan_peran PASSED  [  1%]
 tests/test_hak_akses.py::test_login_owner_dikenali_sebagai_owner PASSED  [  3%]
@@ -153,7 +153,7 @@ tests/test_transaksi.py::test_pembayaran_dibatalkan_tidak_dihitung_pendapatan PA
 tests/test_transaksi.py::test_sewa_dibatalkan_tidak_membuat_tagihan_palsu PASSED [ 98%]
 tests/test_transaksi.py::test_jejak_pembatalan_muncul_di_riwayat PASSED  [100%]
 
-======================== 59 passed in 65.20s (0:01:05) =========================
+======================== 64 passed in 41.65s (0:00:41) =========================
 ```
 
 ### 2.5 Catatan desain pengujian
@@ -176,7 +176,7 @@ tests/test_transaksi.py::test_jejak_pembatalan_muncul_di_riwayat PASSED  [100%]
 
 ## 3. Perbaikan yang Ditemukan Saat Pengujian
 
-Pengujian otomatis dan simulasi deploy bersih menemukan **enam cacat nyata** yang kemudian diperbaiki:
+Pengujian otomatis dan simulasi deploy bersih menemukan **tujuh cacat nyata** yang kemudian diperbaiki:
 
 | # | Cacat | Dampak | Perbaikan |
 |---|---|---|---|
@@ -186,6 +186,7 @@ Pengujian otomatis dan simulasi deploy bersih menemukan **enam cacat nyata** yan
 | 4 | `users.connection()` melempar `RuntimeError("DATABASE_URL belum diatur.")` bila env & secrets kosong | **Aplikasi gagal start di Streamlit Cloud** yang tidak menyetel `DATABASE_URL`, padahal README menjanjikan fallback SQLite | `users.database_url()` kini jatuh ke `sqlite:///<BASE_DIR>/kospace.db`; diuji `test_database_url_jatuh_ke_sqlite_lokal` |
 | 5 | Blok penanganan galat `seed_demo()` memanggil `db.log()` tanpa argumen koneksi | Saat akun pelengkap gagal dibuat, `TypeError: log() missing 1 required positional argument` menutupi galat asli dan menggagalkan seluruh seed | Galat akun pelengkap dicatat ke `stderr` tanpa menyentuh database; diuji `test_seed_demo_tidak_gagal_tanpa_akun_terkonfigurasi` |
 | 6 | `logic.delete_penghuni()` hanya memeriksa riwayat sewa (B10), **tidak** memeriksa tautan akun | Tabel `users` tidak memiliki FK ke `penghuni` (lintas database), sehingga penghuni yang masih punya akun portal bisa dihapus dan menyisakan `users.penghuni_id` yang menunjuk baris hilang | Ditambah `logic.delete_penghuni_aman()` yang menolak penghuni tertaut akun; halaman Penghuni memakainya; diuji `test_penghuni_tertaut_akun_tidak_bisa_dihapus` |
+| 7 | Teks UI masih menyebut Owner sebagai pelaku tindakan tulis: tab **Aturan bisnis** menulis "Owner — akses penuh … membuat & menonaktifkan akun Admin, reset password Admin/Penghuni …", halaman Daftar/Cek Status menulis "disetujui Owner atau Admin", dan tab **Tentang** menulis "Pengelolaan akun Admin oleh Owner" | **Kode sudah benar** (Owner ditolak di backend oleh `auth.require_admin()`), tetapi teksnya **menyesatkan pembaca** dan bertentangan dengan tabel hak akses di README serta `docs/02` | Seluruh teks_owner ditulis ulang sesuai matriks izin: Owner = baca-saja, Admin = satu-satunya pelaku tulis. Diuji `test_tidak_ada_teks_yang_memberi_hak_tulis_ke_owner` (parametris atas 3 berkas) |
 
 Cacat 4 dan 5 hanya muncul saat aplikasi dijalankan **tanpa** `DATABASE_URL` dan
 **tanpa** `scripts/akun_demo.py` — kondisi persis seperti deploy Streamlit Cloud
@@ -196,6 +197,13 @@ foreign key fisik (`PRAGMA foreign_key_list(users)` mengembalikan kosong),
 sehingga aturan "satu penghuni ≤ satu akun aktif" hanya dijaga di lapisan
 logika. Pemeriksaan yang sama belum ada pada jalur hapus penghuni, dan itu
 sekarang diperbaiki.
+
+Cacat 7 adalah cacat **dokumentasi di dalam aplikasi**: seluruh penolakan
+Owner sudah berjalan benar di backend sejak awal, tetapi beberapa teks masih
+mewarisi peran Owner dari versi sebelum *segregation of duties*. Teks-teks
+tersebut sudah dikoreksi, dan tes regresi parametrik
+(`test_tidak_ada_teks_yang_memberi_hak_tulis_ke_owner`) memastikan tidak ada
+frasa yang menjanjikan hak tulis bagi Owner muncul lagi di tiga berkas tampilan.
 
 Selain itu, penulisan akun `calon.penghuni` dipindahkan **ke luar** blok
 transaksi `db.connection()` karena modul `users` membuka koneksi SQLite kedua
