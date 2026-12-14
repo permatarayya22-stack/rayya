@@ -23,6 +23,14 @@ orang yang menilai kinerja bisnis tidak boleh sekaligus menjadi orang yang
 mengubah angka yang dinilai. Bila Owner ingin mengoreksi angka, ia meminta
 Admin melakukannya, sehingga selalu ada jejak audit pihak kedua.
 
+### Ringkasan per peran (versi ringkas)
+
+| Peran | Ringkasan hak akses |
+|---|---|
+| **Penghuni** | **Akses operasional mandiri.** Melihat daftar kamar, mengajukan sewa, mencatat pembayaran untuk sewanya sendiri, mengunduh kuitansi miliknya sendiri, dan mengganti sandi sendiri. Tidak menyentuh data penghuni lain. |
+| **Admin** | **Akses penuh operasional.** Mengelola master kamar & penghuni, mencatat dan membatalkan transaksi (*soft-cancel* + alasan), memverifikasi pendaftaran, mengelola akun pengguna, serta pemeliharaan database. |
+| **Owner** | **Murni baca-saja (*read-only*) untuk data bisnis.** Membuka Dasbor Keputusan Bisnis & mengunduh CSV, melihat Riwayat Log Audit secara baca-saja, dan membuka Pengaturan hanya untuk Ganti Sandi Sendiri. **Tidak mewarisi izin Admin apa pun.** |
+
 ---
 
 ## 2. Matriks Hak Akses Lengkap
@@ -55,6 +63,13 @@ Legenda: ✅ = diizinkan · ❌ = ditolak server · 👁️ = hanya baca
 | 22 | Cetak kuitansi pembayaran sendiri | — | ✅ | ✅ | Bukti bayar milik penyewa |
 | 23 | Reset / pemeliharaan basis data | ❌ | ✅ | ❌ | Berisiko tinggi; hanya Admin |
 
+> **Catatan baris 22.** Izin `kuitansi.cacet` masih terdaftar untuk Owner di
+> matriks `PERMISSIONS`, tetapi Owner **tidak pernah** sampai ke halaman yang
+> menampilkannya: pratinjau kuitansi hanya dirender di **Pembayaran** (menu
+> Admin) dan **Portal Penghuni** (menu Penghuni). Karena menu keduanya tidak
+> ada di sidebar Owner, tanda pada baris 22 ditulis **—** (tidak berlaku)
+> dan bukan ✅.
+
 ### Ringkasan per peran
 
 | Peran | Boleh menulis | Tidak boleh |
@@ -62,6 +77,34 @@ Legenda: ✅ = diizinkan · ❌ = ditolak server · 👁️ = hanya baca
 | **Owner** | Hanya profil & password sendiri | Seluruh data operasional, verifikasi akun, pembatalan transaksi, kelola akun, reset database |
 | **Admin** | Kamar, penghuni, sewa, pembayaran, pembatalan, verifikasi, akun, database | Mengubah angka historis tanpa jejak pembatalan |
 | **Penghuni** | Profil & password sendiri, pembayaran untuk sewa sendiri | Data induk, data penghuni lain, verifikasi, pembatalan, ekspor CSV |
+
+### Menu yang benar-benar terlihat per peran
+
+Hak akses di atas ditegakkan **dua lapis**: (1) menu yang terdaftar di
+`app.py` per peran, dan (2) pemeriksaan `auth.require*()` di sisi server.
+Owner **tidak** mempunyai menu operasional sama sekali — tidak ada
+"🚪 Kamar", "👤 Penghuni", "📄 Sewa", "💳 Pembayaran", "🛡️ Verifikasi
+Penghuni", maupun "👥 Akun Pengguna".
+
+| Peran | Menu yang terlihat di sidebar |
+|---|---|
+| **Owner** | 📊 Dashboard Owner · 🕘 Riwayat · ⚙️ Pengaturan — ditambah penanda **👁️ Mode baca-saja (read-only)** |
+| **Admin** | 🏠 Dashboard Admin · 🚪 Kamar · 👤 Penghuni · 📄 Sewa · 💳 Pembayaran · 🛡️ Verifikasi Penghuni · 👥 Akun Pengguna · 🕘 Riwayat · ⚙️ Pengaturan |
+| **Penghuni** | 🏡 Dashboard Penghuni (portal mandiri) |
+
+> **Owner tetap membaca data operasional — lewat dashboard dan riwayat.**
+> Matrix pada baris 8, 10, 12, 19, dan 20 bernilai 👁️ (baca) karena angka
+> transaksi, sewa, dan pembayaran memang tersedia bagi Owner di
+> **Dashboard Keputusan Bisnis** dan **Riwayat & Log Aktivitas**. Yang tidak
+> ada adalah **menu master data** untuk mengelola (menambah, mengubah,
+> membatalkan) data tersebut. Menembak URL atau memanggil fungsi secara
+> langsung tetap ditolak oleh `auth.require()` di lapisan backend.
+
+> **Menu "Pengaturan" untuk Owner hanya berisi Ganti Sandi Sendiri**
+> (plus.exports laporan, yang bersifat baca). Menu **Akun Pengguna**
+> (buat/reset password/nonaktifkan akun) tidak pernah terdaftar untuk Owner,
+> dan `render_akun_admin()` dipagari `auth.require_admin()` sehingga
+> dipanggil langsung pun tetap ditolak.
 
 ---
 
@@ -176,6 +219,52 @@ kospace.auth.AuthorizationError: Membuat akun Admin hanya dapat dilakukan oleh A
 Owner tidak mengelola akun pengguna.
 users.find_by_username("admin.baru") -> None
 ```
+
+### Skenario E — Owner mencoba menonaktifkan akun & me-reset password penghuni
+
+Semua operasi akun dikunci pada peran Admin:
+
+```
+kospace.auth.AuthorizationError: Menonaktifkan akun hanya dapat dilakukan oleh Admin.
+kospace.auth.AuthorizationError: Mengatur ulang password hanya dapat dilakukan oleh Admin.
+```
+
+Tabel `users` tidak berubah; `status_akun`, `password_hash`, dan
+`harus_ganti_password` tetap sama sebelum dan sesudah percobaan.
+
+### Skenario F — Owner tidak memiliki menu operasional
+
+**Pemeriksaan:** sidebar Owner hanya berisi tiga entri —
+📊 Dashboard Owner · 🕘 Riwayat · ⚙️ Pengaturan — disertai penanda
+**👁️ Mode baca-saja (read-only)**. Entri 🚪 Kamar, 👤 Penghuni, 📄 Sewa,
+💳 Pembayaran, 🛡️ Verifikasi Penghuni, dan 👥 Akun Pengguna **tidak ada**.
+
+```
+_pages_for("owner") -> {
+    "Dashboard Owner": ..., "Riwayat": ..., "Pengaturan": ...
+}
+len(_pages_for("owner")) == 3
+```
+
+---
+
+## 4.1 Ringkasan Bukti Otorisasi (Owner)
+
+| Yang dicoba Owner | Pinnah ke | Ditolak? | Bukti |
+|---|---|:---:|---|
+| Tambah / ubah kamar | Admin | ✅ ya | `logic.create_kamar()` → `BusinessError` |
+| Tambah / ubah penghuni | Admin | ✅ ya | `logic.create_penghuni()` → `BusinessError` |
+| Buat / ubah sewa | Admin | ✅ ya | `logic.create_sewa()` → `BusinessError` |
+| Catat pembayaran | Admin | ✅ ya | `logic.create_pembayaran()` → `BusinessError` |
+| Batalkan sewa / pembayaran | Admin | ✅ ya | `logic.cancel_*()` → `BusinessError` |
+| Verifikasi pendaftaran | Admin | ✅ ya | `auth.approve_registration()` → `AuthorizationError` |
+| Buat / nonaktifkan akun | Admin | ✅ ya | `auth.create_admin()` → `AuthorizationError` |
+| Reset password penghuni | Admin | ✅ ya | `auth.reset_password()` → `AuthorizationError` |
+| Reset / pemeliharaan database | Admin | ✅ ya | `logic.reset_all()` → `BusinessError` |
+| Membuka Dasbor Keputusan Bisnis | Owner | ❌ boleh | `dashboard.render_owner()` |
+| Membuka Riwayat & Log Audit | Owner | ❌ boleh | `riwayat.render()` |
+| Mengunduh CSV rekap bisnis | Owner | ❌ boleh | `logic.rekap_csv_rows()` |
+| Ganti password sendiri | Owner | ❌ boleh | `auth.change_password()` |
 
 ---
 

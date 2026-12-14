@@ -66,16 +66,27 @@ Silakan pakai akun berikut untuk menguji aplikasi. **Semua akun wajib mengganti 
 |---|:---:|:---:|:---:|
 | Login / logout / ganti password sendiri | ✅ | ✅ | ✅ |
 | Lihat Dashboard Keputusan Bisnis | ✅ | — | — |
-| Lihat seluruh data & log aktivitas | ✅ | ✅ | — |
-| Unduh laporan CSV / ZIP | ✅ | ✅ | — |
-| Kelola data master (kamar, penghuni, tarif) | ❌ | ✅ | ❌ |
-| Catat sewa & pembayaran | ❌ | ✅ | hanya miliknya |
-| **Batalkan transaksi** (soft-cancel + alasan) | ❌ | ✅ | ❌ |
-| Verifikasi pendaftaran akun Penghuni | ❌ | ✅ | ❌ |
-| Kelola akun pengguna (Admin & Penghuni) | ❌ | ✅ | ❌ |
-| Lihat data penghuni lain | ✅ | ✅ | ❌ |
+| Lihat Dashboard Operasional | — | ✅ | — |
+| Lihat daftar kamar & transaksi operasional (sewa / tagihan) | ✅ *(baca)* | ✅ | ❌ |
+| Mencatat / mengajukan transaksi sewa & pembayaran | ❌ | ✅ | ✅ *(miliknya sendiri)* |
+| Mencetak & mengunduh kuitansi pembayaran | ✅ *(baca)* | ✅ | ✅ *(miliknya sendiri)* |
+| Mengelola data kamar & batalkan transaksi (soft-cancel + alasan) | ❌ | ✅ | ❌ |
+| Memverifikasi pendaftaran & mengelola akun pengguna lain | ❌ | ✅ | ❌ |
+| Membuka Dasbor Keputusan Bisnis & unduh laporan CSV | ✅ | ✅ | ❌ |
+| Melihat Riwayat Log Audit & aktivitas sistem (baca-saja) | ✅ *(baca)* | ✅ | ❌ |
+| Membuka Pengaturan Akun (ganti sandi sendiri) & login / logout | ✅ | ✅ | ✅ |
 
-**Alasan pembagian ini:** Owner memutuskan, Admin melaksanakan, Penghuni melaporkan. Karena Owner tidak boleh menulis, angka yang ia baca tidak bisa "dirapikan" oleh orang yang berkepentingan atas angka itu — inilah inti *segregation of duties*. Rincian lengkap 23 baris matriks akses ada di [`docs/02_rancangan_akses_dasbor.md`](docs/02_rancangan_akses_dasbor.md).
+**Alasan pembagian ini:** Owner memutuskan, Admin melaksanakan, Penghuni melaporkan. Karena Owner tidak boleh menulis, angka yang ia baca tidak bisa "dirapikan" oleh orang yang berkepentingan atas angka itu — inilah inti *segregation of duties*.
+
+> **Menu Owner hanya tiga:** 📊 Dashboard Owner · 🕘 Riwayat · ⚙️ Pengaturan,
+> disertai penanda **👁️ Mode baca-saja (read-only)**. Menu 🚪 Kamar, 👤
+> Penghuni, 📄 Sewa, 💳 Pembayaran, 🛡️ Verifikasi Penghuni, dan 👥 Akun
+> Pengguna **tidak pernah** muncul untuk Owner — dan pemanggilannya langsung
+> pun ditolak `auth.require_admin()` di sisi server.
+>
+> Rincian lengkap 23 baris matriks akses ada di
+> [`docs/02_rancangan_akses_dan_dasbor.md`](docs/02_rancangan_akses_dan_dasbor.md).
+
 
 ---
 
@@ -294,7 +305,6 @@ kospace/
 │   ├── config.toml               # Tema & konfigurasi server
 │   └── secrets.toml.example      # Contoh secrets (jangan commit secrets.toml)
 ├── assets/                       # Logo & mark KOSPACE
-├── backup/                       # Salinan database sebelum migrasi 3 peran
 ├── scripts/
 │   ├── akun_demo.example.py      # Template password akun demo (aman di-commit)
 │   ├── akun_demo.py              # Password lokal (gitignored)
@@ -322,15 +332,14 @@ kospace/
 │       └── portal.py             # Portal mandiri Penghuni
 ├── tests/
 │   ├── conftest.py               # Fixture app_env & login (DB sementara)
-│   ├── test_hak_akses.py         # 28 tes otorisasi & autentikasi
+│   ├── test_hak_akses.py         # 35 tes otorisasi & autentikasi
 │   ├── test_laporan.py           # 17 tes rekap, KPI, konsistensi CSV
-│   └── test_transaksi.py         # 11 tes transaksi & soft-cancel
+│   └── test_transaksi.py         # 12 tes transaksi & soft-cancel
 └── docs/
     ├── 01_erd_dan_kamus_data.md
-    ├── 02_rancangan_akses_dasbor.md
+    ├── 02_rancangan_akses_dan_dasbor.md
     ├── 03_hasil_pengujian.md
     ├── 04_panduan_pengguna.md
-    ├── KOSPACE_revisi.pdf        # Catatan revisi UTS
     └── tampilan/                 # Tangkapan layar untuk dokumentasi
 ```
 
@@ -363,7 +372,7 @@ Seluruh tangkapan layar lain ada di [`docs/tampilan`](docs/tampilan).
 | Dokumen | Isi |
 |---|---|
 | [`docs/01_erd_dan_kamus_data.md`](docs/01_erd_dan_kamus_data.md) | ERD (Mermaid), relasi & kardinalitas, indeks, **kamus data 7 tabel**, tabel kolom jejak audit, aturan bisnis |
-| [`docs/02_rancangan_akses_dasbor.md`](docs/02_rancangan_akses_dasbor.md) | Matriks akses 23 baris + alasan bisnis, matriks `PERMISSIONS` di kode, 4 skenario penolakan server-side, jawaban lengkap 4 pertanyaan uji dashboard |
+| [`docs/02_rancangan_akses_dan_dasbor.md`](docs/02_rancangan_akses_dan_dasbor.md) | Matriks akses 23 baris + alasan bisnis, matriks `PERMISSIONS` di kode, 6 skenario penolakan server-side, jawaban lengkap 4 pertanyaan uji dashboard |
 | [`docs/03_hasil_pengujian.md`](docs/03_hasil_pengujian.md) | **23 skenario black-box** UAS, keluaran `pytest` lengkap, pemetaan kriteria U01–U15 → tes, catatan desain tes |
 | [`docs/04_panduan_pengguna.md`](docs/04_panduan_pengguna.md) | Panduan langkah-demi-langkah untuk Owner, Admin, dan Penghuni + tangkapan layar + troubleshooting |
 
@@ -404,7 +413,7 @@ Seluruh tangkapan layar lain ada di [`docs/tampilan`](docs/tampilan).
 | Port 8501 sudah dipakai | `python -m streamlit run app.py --server.port 8502` |
 | `pytest` tidak menemukan tes | Jalankan dari folder root (yang berisi `app.py`) |
 | Akun awal tidak terbentuk | Pastikan `scripts/akun_demo.py` ada & terisi, atau isi `KOSPACE_SEED_PASSWORD_*` |
-| Password lupa | Owner: **👥 Akun Pengguna → reset password**. Bila Owner sendiri terkunci, hapus `kospace.db` dan jalankan ulang |
+| Password lupa | **Admin**: 👥 Akun Pengguna → reset password penghuni. **Owner**: akun Owner tidak dapat mengelola akun pengguna (read-only) — minta Admin yang me-reset password. Bila Owner sendiri terkunci, hapus `kospace.db` dan jalankan ulang |
 | Database terkunci (`database is locked`) | Pastikan hanya satu proses Streamlit berjalan |
 | Data ingin direset | `python scripts/seed_simulasi.py --reset` lalu `--isi` |
 | Perubahan kode tidak muncul | Muat ulang browser, atau hentikan & jalankan ulang Streamlit |
@@ -431,7 +440,7 @@ Kami mencantumkan sumber rujukan dan penggunaan bantuan AI secara jujur dan terb
 ### Materi perkuliahan
 
 - Modul Pemrograman Bisnis & Perancangan Sistem Administrasi — aturan bisnis B01–B15, normalisasi 1NF/2NF/3NF, dan kriteria UAS U01–U15.
-- Catatan revisi UTS kelompok (`docs/KOSPACE_revisi.pdf`).
+- Catatan revisi UTS kelompok (diarsipkan terpisah; ringkasannya sudah dipindahkan ke dokumen-dokumen di `docs/`).
 
 ### Penggunaan bantuan AI
 

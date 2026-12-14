@@ -29,6 +29,12 @@ preview.db-shm
 *.db-wal
 *.db-shm
 
+# --- Cadangan & arsip database ---
+# Salinan database sebelum migrasi tidak boleh masuk repositori.
+backup/
+*.db.bak
+*.db.backup
+
 # --- Berkas sementara ---
 *.tmp
 *.bak

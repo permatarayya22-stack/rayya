@@ -17,6 +17,13 @@ mengikuti dialek SQLite (tipe deklaratif); skema versi saat ini adalah **1.3**.
 
 ### 1.2 Notasi Mermaid (versi sumber, dapat digenerate ulang)
 
+> **Cara membaca notasi ini:** garis **tebal** (`||--o{`) = **relasi fisik**
+> dengan foreign key + `ON DELETE RESTRICT` yang ditegakkan mesin database.
+> Garis **putus-putus** (`||..o{`) = **relasi logis** — hanya ikatan
+> aplikasi di atas kertas, tanpa foreign key fisik, sehingga data tetap utuh
+> walaupun akunnya dihapus. `PENGHUNI ||--o| USERS` berarti satu penghuni
+> boleh banyak memiliki **maksimal satu** akun aktif.
+
 ```mermaid
 erDiagram
     KAMAR ||--o{ SEWA : "ditempati oleh"
@@ -116,6 +123,21 @@ erDiagram
 | `penghuni` → `sewa` | 1 : N | `RESTRICT` | Penghuni berjejak transaksi tidak dapat dihapus (B10) |
 | `sewa` → `pembayaran` | 1 : N | `RESTRICT` | Pembayaran selalu terikat pada satu kontrak |
 | `users.penghuni_id` → `penghuni` | **logis**, bukan FK fisik | — | `NULL` untuk Owner/Admin dan akun yang belum diverifikasi. Aturan "satu penghuni ≤ satu akun aktif" dijaga `auth.approve_registration()`, bukan oleh mesin DB |
+| `users` → `log_aktivitas` | **logis**, bukan FK fisik | — | `log_aktivitas.pengguna` menyimpan **username** (teks), bukan `id_user` |
+
+> **Aturan `ON DELETE RESTRICT` berlaku untuk SEMUA foreign key fisik.**
+> Ketiga FK fisik yang ada (`sewa.id_kamar`, `sewa.id_penghuni`,
+> `pembayaran.id_sewa`) dideklarasikan dengan `ON DELETE RESTRICT ON UPDATE
+> RESTRICT` di `kospace/db.py`, dan `PRAGMA foreign_keys = ON` diaktifkan pada
+> setiap koneksi. Konsekuensinya:
+>
+> - Baris `kamar`/`penghuni` yang sudah dipakai kontrak **tidak dapat dihapus**
+>   oleh mesin DB — operasi ditolak dengan `FOREIGN KEY constraint failed`.
+> - Baris `sewa` yang sudah punya pembayaran **tidak dapat dihapus** —
+>   dilindungi dua lapis: `RESTRICT` di DB **dan** `logic.delete_sewa()` yang
+>   memeriksa riwayat secara eksplisit.
+> - `log_aktivitas` **tidak** punya FK sama sekali ke `users`, sehingga log
+>   tetap utuh walaupun akunnya dihapus atau dinonaktifkan.
 
 > **Catatan kardinalitas `penghuni` ↔ `users`:** satu baris `penghuni` boleh
 > **tidak** punya akun, dan satu baris `penghuni` boleh punya **maksimal satu**
@@ -166,6 +188,18 @@ dibayar dua kali, **tetapi** setelah sebuah pembayaran dibatalkan, periode yang
 sama boleh dicatat ulang. Inilah yang membuat koreksi angka bisa dilakukan
 tanpa menghapus riwayat (U02 & U06).
 
+```sql
+-- Dideklarasikan di kospace/db.py
+CREATE UNIQUE INDEX IF NOT EXISTS uq_bayar_aktif
+    ON pembayaran(id_sewa, periode_bulan, periode_tahun)
+    WHERE dibatalkan = 0;
+```
+
+Perhatikan bahwa **tidak ada** `UNIQUE` penuh pada
+`(id_sewa, periode_bulan, periode_tahun)` — jika ada, baris yang sudah
+dibatalkan akan tetap menghalangi pencatatan ulang periode yang sama. Karena
+itu penyaringan `WHERE dibatalkan = 0` adalah bagian wajib dari definisi
+indeks, bukan sekadar filter tampilan.
 ---
 
 ## 3. Kamus Data
