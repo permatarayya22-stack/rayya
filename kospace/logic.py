@@ -87,7 +87,15 @@ def _wajib_admin(aksi: str) -> None:
 
 
 def _wajib_penghuni_sendiri(id_penghuni, aksi: str) -> None:
-    """Penghuni hanya boleh menulis data miliknya; Admin bebas."""
+    """Penghuni hanya boleh menulis data miliknya; Admin bebas.
+
+    Selain memeriksa kepemilikan, fungsi ini menolak Owner secara tegas.
+    Alasannya: jalur `oleh_penghuni=True` pada `create_pembayaran()` sengaja
+    MELEWATI `_wajib_operasional()`, sehingga bila Owner bisa masuk lewat
+    jalur itu ia akan mendapat hak tulis yang bertentangan dengan perannya
+    (baca-saja). Penolakan di sini menutup celah tersebut walau pemanggil
+    salah menaruh argumen pada posisi `oleh_penghuni`.
+    """
     try:
         from . import auth
 
@@ -96,7 +104,13 @@ def _wajib_penghuni_sendiri(id_penghuni, aksi: str) -> None:
         return
     if pengguna is None:
         return
-    if auth.normalize_role(pengguna.get("role")) == auth.ROLE_PENGHUNI:
+    peran = auth.normalize_role(pengguna.get("role"))
+    if peran == auth.ROLE_OWNER:
+        raise BusinessError(
+            f"{aksi} hanya dapat dilakukan oleh Admin atau Penghuni yang "
+            "bersangkutan. Owner bersifat baca-saja (read-only)."
+        )
+    if peran == auth.ROLE_PENGHUNI:
         if str(pengguna.get("penghuni_id") or "") != str(id_penghuni or ""):
             raise BusinessError(f"{aksi} hanya dapat dilakukan untuk data Anda sendiri.")
 

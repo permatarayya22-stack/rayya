@@ -1,7 +1,6 @@
 # 🏡 KOSPACE — Sistem Administrasi Pengelolaan Kos
 
 > **Aplikasi live:** **https://kospace.streamlit.app/**
-> _(ganti dengan URL Streamlit Cloud Anda bila berbeda — lihat bagian [Deploy](#-deploy-ke-streamlit-cloud))_
 
 Aplikasi administrasi kos berbasis web dengan **tiga peran terpisah** (**Owner**, **Admin**, **Penghuni**), jejak audit pembatalan transaksi, dan **Dashboard Keputusan Bisnis** yang angkanya dijamin **100% konsisten** dengan ekspor CSV. Dibangun dengan **Python + Streamlit + SQLite**, diuji otomatis dengan **pytest**.
 
@@ -110,7 +109,7 @@ Silakan pakai akun berikut untuk menguji aplikasi. **Semua akun wajib mengganti 
 ### 1. Masuk ke folder proyek
 
 ```bash
-cd "C:\Users\ASUS\Downloads\kospace"
+cd "C:\Users\LENOVO\WorkBuddy AI\2026-12-14-15-36-40"
 ```
 
 ### 2. Buat virtual environment
@@ -157,7 +156,7 @@ python -m streamlit run app.py
 
 Browser terbuka otomatis di **http://localhost:8501**. Hentikan dengan `Ctrl + C`.
 
-> **Auto-seed.** Saat pertama dijalankan, aplikasi otomatis membuat skema database, 25 kamar standar, akun awal, **dan** data simulasi tiga periode (Oktober–Desember 2026) — termasuk kamar terisi & kosong, transaksi aktif, transaksi yang dibatalkan beserta alasannya, serta tagihan terlambat. Tidak ada langkah manual yang diperlukan.
+> **Auto-seed.** Saat pertama dijalankan dari folder tanpa `kospace.db`, aplikasi otomatis membuat skema database, 25 kamar standar, akun awal, **dan** data simulasi tiga periode (Oktober–Desember 2026) — termasuk kamar terisi & kosong, transaksi aktif, transaksi yang dibatalkan beserta alasannya, serta tagihan terlambat. Tidak ada langkah manual yang diperlukan. Berkas `kospace.db` di-ignore oleh `.gitignore` sehingga repositori tetap bersih; data contoh dibangun ulang otomatis saat deploy.
 
 ---
 
@@ -172,16 +171,17 @@ pytest
 Keluaran yang diharapkan:
 
 ```text
-======================== 64 passed in 41.65s (0:00:41) ========================
+======================== 89 passed in 86.00s (0:01:25) ========================
 ```
 
-Rincian 64 tes:
+Rincian 89 tes:
 
 | Berkas | Jumlah | Cakupan |
 |---|---:|---|
-| `tests/test_hak_akses.py` | 35 | Login valid/salah, akun menunggu verifikasi, verifikasi hash Argon2, ganti password, penolakan server-side untuk Owner & Penghuni (data DB terbukti tidak berubah), Admin boleh menulis, **regresi teks hak akses Owner** |
+| `tests/test_hak_akses.py` | 33 | Login valid/salah, akun menunggu verifikasi, verifikasi hash Argon2, ganti password, penolakan server-side untuk Owner & Penghuni (data DB terbukti tidak berubah), Admin boleh menulis, **regresi teks hak akses Owner** |
 | `tests/test_laporan.py` | 17 | KPI per periode, pemisahan periode vs kondisi kini, pembanding bulan penuh sebelumnya, periode kosong tanpa `ZeroDivisionError`, eksklusi transaksi batal, **kesetaraan 100% dashboard ↔ CSV** |
 | `tests/test_transaksi.py` | 12 | Stempel pembuat, soft-cancel menyimpan 4 kolom audit, penolakan tanpa alasan, kamar kembali `Tersedia` setelah sewa dibatalkan, pembatalan muncul di linimasa, penghuni tertaut akun tidak boleh dihapus |
+| `tests/test_keamanan.py` | 25 | Password disimpan sebagai hash Argon2id (bukan teks biasa), login terkunci setelah percobaan gagal beruntun, reset password paksa oleh Admin mengharuskan ganti password, penolakan peran tidak mengubah data & log, **regresi celah jalur `oleh_penghuni=True`** |
 
 Untuk berkas tertentu saja:
 
@@ -299,7 +299,6 @@ kospace/
 ├── app.py                        # Entry point Streamlit: sidebar & navigasi per peran
 ├── requirements.txt              # Dependensi Python
 ├── README.md                     # Dokumen ini
-├── kospace.db                    # Database SQLite (ikut di-commit agar cloud punya data)
 ├── .gitignore
 ├── .streamlit/
 │   ├── config.toml               # Tema & konfigurasi server
@@ -332,9 +331,10 @@ kospace/
 │       └── portal.py             # Portal mandiri Penghuni
 ├── tests/
 │   ├── conftest.py               # Fixture app_env & login (DB sementara)
-│   ├── test_hak_akses.py         # 35 tes otorisasi & autentikasi
-│   ├── test_laporan.py           # 17 tes rekap, KPI, konsistensi CSV
-│   └── test_transaksi.py         # 12 tes transaksi & soft-cancel
+│   ├── test_hak_akses.py         # Tes otorisasi & autentikasi
+│   ├── test_keamanan.py          # Tes keamanan password, lockout, reset paksa
+│   ├── test_laporan.py           # Tes rekap, KPI, konsistensi CSV
+│   └── test_transaksi.py         # Tes transaksi & soft-cancel
 └── docs/
     ├── 01_erd_dan_kamus_data.md
     ├── 02_rancangan_akses_dan_dasbor.md
@@ -355,13 +355,29 @@ kospace/
 |---|---|
 | ![Dashboard](docs/tampilan/dashboard-periode.png) | ![Pembayaran dibatalkan](docs/tampilan/pembayaran-dibatalkan.png) |
 
-| Log aktivitas dengan pelaku | Kuitansi siap cetak (A5) |
+| Login berhasil (Owner) | Login gagal (password salah) |
 |---|---|
-| ![Log aktivitas](docs/tampilan/riwayat-log-pelaku.png) | ![Kuitansi](docs/tampilan/kuitansi.png) |
+| ![Login berhasil](docs/tampilan/login-berhasil-dashboard-owner.png) | ![Login gagal password](docs/tampilan/login-gagal-password-salah.png) |
 
-| Portal Penghuni | Kelola pengguna (Admin) |
+| Login gagal (akun belum verifikasi) | Pembatalan ditolak tanpa alasan |
 |---|---|
-| ![Portal penghuni](docs/tampilan/portal-penghuni.png) | ![Kelola pengguna](docs/tampilan/pengaturan-pengguna.png) |
+| ![Login gagal verifikasi](docs/tampilan/login-gagal-akun-belum-verifikasi.png) | ![Pembatalan tanpa alasan](docs/tampilan/pembatalan-ditolak-tanpa-alasan.png) |
+
+| Dashboard Owner periode kosong | Prioritas tindak lanjut & tombol CSV |
+|---|---|
+| ![Periode kosong](docs/tampilan/dashboard-owner-periode-kosong.png) | ![Prioritas & CSV](docs/tampilan/dashboard-owner-prioritas-tindak-lanjut.png) |
+
+| Tombol unduh rekap CSV | Log aktivitas dengan pelaku |
+|---|---|
+| ![Tombol CSV](docs/tampilan/dashboard-owner-tombol-csv.png) | ![Log aktivitas](docs/tampilan/riwayat-log-pelaku.png) |
+
+| Kuitansi siap cetak (A5) | Portal Penghuni |
+|---|---|
+| ![Kuitansi](docs/tampilan/kuitansi.png) | ![Portal penghuni](docs/tampilan/portal-penghuni.png) |
+
+| Kelola pengguna (Admin) |
+|---|
+| ![Kelola pengguna](docs/tampilan/pengaturan-pengguna.png) |
 
 Seluruh tangkapan layar lain ada di [`docs/tampilan`](docs/tampilan).
 
@@ -447,11 +463,11 @@ Kami mencantumkan sumber rujukan dan penggunaan bantuan AI secara jujur dan terb
 Sebagian kode, tes, dan dokumentasi dalam proyek ini disusun **dengan bantuan asisten AI** (Gemini dan WorkBuddy AI), khususnya untuk:
 
 - penyusunan kerangka matriks izin terpusat (`PERMISSIONS`) dan fungsi `require()`;
-- penulisan 64 tes `pytest` beserta fixture database sementara;
+- penulisan **89 tes** `pytest` beserta fixture database sementara;
 - perancangan ulang data simulasi tiga periode;
 - penyuntingan awal dokumen di folder `docs/`.
 
-**Semua keluaran AI telah kami tinjau, uji, dan sesuaikan sendiri.** Keputusan desain — pembagian tugas tiga peran, aturan bisnis, skema basis data, dan pemilihan KPI dashboard — merupakan hasil diskusi kelompok dan bukan keluaran mentah dari AI. Setiap baris kode yang berjalan telah diverifikasi lewat `pytest` (64 tes lulus) dan pengujian black-box manual (23 skenario, lihat `docs/03_hasil_pengujian.md`). Bila terdapat kekeliruan, sepenuhnya menjadi tanggung jawab kelompok.
+**Semua keluaran AI telah kami tinjau, uji, dan sesuaikan sendiri.** Keputusan desain — pembagian tugas tiga peran, aturan bisnis, skema basis data, dan pemilihan KPI dashboard — merupakan hasil diskusi kelompok dan bukan keluaran mentah dari AI. Setiap baris kode yang berjalan telah diverifikasi lewat `pytest` (**89 tes lulus**) dan pengujian black-box manual (23 skenario, lihat `docs/03_hasil_pengujian.md`). Bila terdapat kekeliruan, sepenuhnya menjadi tanggung jawab kelompok.
 
 ---
 

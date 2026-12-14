@@ -21,8 +21,14 @@ scripts/akun_demo.py
 kospace_auth.db
 
 # --- Database lokal & artefak SQLite ---
-# `kospace.db` sengaja TIDAK di-ignore: data simulasi ikut di-commit agar
-# aplikasi Streamlit Cloud dapat langsung menampilkan data contoh.
+# Seluruh berkas database TIDAK di-commit. Aplikasi membangun ulang skema dan
+# mengisi data simulasi secara otomatis saat `app.py` pertama kali dijalankan
+# (lihat `logic.bootstrap()`), sehingga repositori tetap bersih dari berkas
+# biner tanpa kehilangan data contoh.
+*.db
+*.sqlite
+*.sqlite3
+*.db-journal
 preview.db
 preview.db-wal
 preview.db-shm

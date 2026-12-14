@@ -63,7 +63,7 @@ Legenda: ✅ = diizinkan · ❌ = ditolak server · 👁️ = hanya baca
 | 22 | Cetak kuitansi pembayaran sendiri | — | ✅ | ✅ | Bukti bayar milik penyewa |
 | 23 | Reset / pemeliharaan basis data | ❌ | ✅ | ❌ | Berisiko tinggi; hanya Admin |
 
-> **Catatan baris 22.** Izin `kuitansi.cacet` masih terdaftar untuk Owner di
+> **Catatan baris 22.** Izin `kuitansi.cetak` masih terdaftar untuk Owner di
 > matriks `PERMISSIONS`, tetapi Owner **tidak pernah** sampai ke halaman yang
 > menampilkannya: pratinjau kuitansi hanya dirender di **Pembayaran** (menu
 > Admin) dan **Portal Penghuni** (menu Penghuni). Karena menu keduanya tidak
@@ -250,7 +250,7 @@ len(_pages_for("owner")) == 3
 
 ## 4.1 Ringkasan Bukti Otorisasi (Owner)
 
-| Yang dicoba Owner | Pinnah ke | Ditolak? | Bukti |
+| Yang dicoba Owner | Ditujukan ke | Ditolak? | Bukti |
 |---|---|:---:|---|
 | Tambah / ubah kamar | Admin | ✅ ya | `logic.create_kamar()` → `BusinessError` |
 | Tambah / ubah penghuni | Admin | ✅ ya | `logic.create_penghuni()` → `BusinessError` |

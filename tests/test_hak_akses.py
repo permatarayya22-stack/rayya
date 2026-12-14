@@ -350,44 +350,6 @@ def test_seed_demo_tidak_gagal_tanpa_akun_terkonfigurasi(app_env):
 
 
 # ---------------------------------------------------------------------------
-# Regresi: deploy bersih (Streamlit Cloud tanpa DATABASE_URL)
-# ---------------------------------------------------------------------------
-def test_database_url_jatuh_ke_sqlite_lokal(monkeypatch, tmp_path):
-    """Tanpa DATABASE_URL & tanpa secrets, `users` harus memakai SQLite lokal.
-
-    Regresi untuk bug deploy: sebelumnya `users.connection()` melempar
-    `RuntimeError("DATABASE_URL belum diatur.")` sehingga aplikasi gagal
-    start di Streamlit Cloud yang tidak menyetel DATABASE_URL.
-    """
-    import kospace.users as users_mod
-
-    monkeypatch.delenv("DATABASE_URL", raising=False)
-    monkeypatch.setattr(users_mod, "BASE_DIR", tmp_path)
-    monkeypatch.setattr(users_mod.st, "secrets", {}, raising=False)
-
-    url = users_mod.database_url()
-    assert url is not None, "database_url() tidak boleh None saat DATABASE_URL kosong"
-    assert url.startswith("sqlite:")
-    assert str(tmp_path) in url
-    assert users_mod.is_sqlite() is True
-
-
-def test_seed_demo_tidak_gagal_tanpa_akun_terkonfigurasi(app_env):
-    """`seed_demo()` harus selesai walau password akun demo tidak tersedia.
-
-    Regresi untuk bug `db.log()` yang dipanggil tanpa argumen koneksi pada
-    blok penanganan galat, sehingga kegagalan akun pelengkap justru
-    menggagalkan seluruh seed.
-    """
-    # Tidak ada password demo -> akun dilewati, tetapi data bisnis tetap dibuat.
-    assert callable(logic.seed_demo)
-    jumlah_sebelum = _jumlah(app_env["path"])
-    logic.seed_demo()  # tidak boleh melempar
-    jumlah_sesudah = _jumlah(app_env["path"])
-    assert jumlah_sesudah["kamar"] >= jumlah_sebelum["kamar"]
-
-
-# ---------------------------------------------------------------------------
 # Regresi: teks UI tidak boleh lagi menjanjikan hak tulis bagi Owner
 # ---------------------------------------------------------------------------
 # cacat #7 - beberapa halaman masih menyebut Owner sebagai pelaku tindakan

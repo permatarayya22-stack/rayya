@@ -33,7 +33,7 @@ password, lalu ganti segera setelah login pertama.
 
 ### 0.3 Halaman login
 
-![Halaman login KOSPACE](tampilan/dashboard-periode.png)
+![Formulir login KOSPACE](tampilan/login-gagal-password-salah.png)
 
 Masukkan **username** dan **password**, lalu tekan **Masuk**.
 
@@ -42,6 +42,14 @@ Masukkan **username** dan **password**, lalu tekan **Masuk**.
   memverifikasinya lebih dulu.
 - Bila ini login pertama dengan password dari Admin, aplikasi meminta Anda
   **mengganti password** sebelum masuk ke dasbor.
+
+Bila login ditolak, aplikasi menampilkan pesan yang membedakan dua penyebab
+utama — jangan mengira keduanya sama:
+
+| Tampilan | Arti | Tindakan |
+|---|---|---|
+| ![Login gagal karena password salah](tampilan/login-gagal-password-salah.png) | Username dikenali, tetapi password salah | Periksa Caps Lock; sisa percobaan berkurang setiap kali gagal |
+| ![Login gagal karena akun belum diverifikasi](tampilan/login-gagal-akun-belum-verifikasi.png) | Password benar, tetapi `status_akun = Menunggu Verifikasi` | Hubungi Admin untuk memverifikasi akun |
 
 ---
 
@@ -102,6 +110,13 @@ Tabel peringkat berisi hal yang paling perlu ditindaklanjuti:
 - **1 · Segera** — tagihan terlambat (diurutkan dari yang paling lama)
 - **2 · Perlu tindakan** — kamar kosong (diurutkan dari yang paling lama kosong)
 
+![Daftar prioritas tindak lanjut pada dasbor Owner](tampilan/dashboard-owner-prioritas-tindak-lanjut.png)
+
+Cara membacanya: setiap baris menyebut **objek** (kamar atau penghuni),
+**keterangan** (berapa hari terlambat / kosong), dan **nilai Rupiah** yang
+dipertaruhkan. Mulailah dari baris paling atas — di situlah dampak terbesar
+dengan biaya penanganan terkecil.
+
 **f. Rincian pendapatan per kamar**
 
 Berapa Rupiah yang disumbangkan setiap kamar pada periode terpilih. Berguna
@@ -117,9 +132,23 @@ transaksi yang dibatalkan **tidak** dihitung dalam pendapatan.
 
 Tekan **⬇️ Unduh rekap CSV** di bagian atas dasbor.
 
+![Tombol unduh rekap CSV pada dasbor Owner](tampilan/dashboard-owner-tombol-csv.png)
+
 Berkas CSV memuat baris dengan kolom `Bagian`, `Keterangan`, dan `Nilai`.
 Angkanya **identik** dengan yang tampil di layar karena keduanya dihasilkan
 dari fungsi rekap yang sama.
+
+### 1.3.1 Bila periode yang dipilih belum punya data
+
+Pilih bulan/tahun yang belum ada transaksinya (misalnya Januari 2020). Dasbor
+**tetap tampil rapi**: kartu KPI bernilai Rp0, pertumbuhan berbunyi
+**"Belum ada data pembanding"**, dan tidak muncul galat apa pun.
+
+![Dasbor Owner pada periode kosong](tampilan/dashboard-owner-periode-kosong.png)
+
+Ini disengaja: periode kosong adalah informasi yang sah ("bulan itu memang
+tidak ada pemasukan"), bukan kesalahan sistem. Aplikasi tidak pernah membagi
+dengan nol.
 
 ### 1.4 Membaca riwayat transaksi
 
@@ -140,7 +169,7 @@ Menu **Pengaturan** → panel **👤 Profil & keamanan akun** → tab
 
 ![Formulir ganti password](tampilan/ganti-sandi.png)
 
-Isi password lama, password baru (minimal 8 karakter), lalu ulangi. Setelah
+Isi password lama, password baru (minimal 12 karakter), lalu ulangi. Setelah
 berhasil muncul konfirmasi:
 
 ![Konfirmasi ganti password berhasil](tampilan/ganti-sandi-berhasil.png)
@@ -233,6 +262,11 @@ Aturan yang ditegakkan sistem:
 3. Buka panel **⚪ Batalkan pembayaran**.
 4. Isi **alasan pembatalan** (wajib, tidak boleh kosong).
 5. Centang konfirmasi, lalu tekan tombol batalkan.
+
+Bila alasan dibiarkan kosong, tombol **Batalkan pembayaran** tetap **nonaktif**
+— pembatalan tanpa alasan tidak akan pernah tercatat:
+
+![Pembatalan ditolak karena alasan kosong](tampilan/pembatalan-ditolak-tanpa-alasan.png)
 
 **Yang terjadi:**
 
@@ -378,7 +412,7 @@ Pembayaran tersimpan dengan nama Anda sebagai pencatat, dan langsung muncul di
 ### 3.5 Mengganti password
 
 Buka panel **👤 Profil & keamanan akun** → tab **Ganti password**. Isi password
-lama, password baru (minimal 8 karakter), lalu ulangi.
+lama, password baru (minimal 12 karakter), lalu ulangi.
 
 Pada tab yang sama Anda dapat memperbarui **nama tampilan** dan **nomor
 telepon**. Username tidak dapat diubah sendiri — hubungi Admin bila perlu.
