@@ -378,7 +378,7 @@ def test_tidak_ada_teks_yang_memberi_hak_tulis_ke_owner(nama_berkas):
     """Owner adalah peran baca-saja - teks UI tidak boleh menjanjikan hak tulis."""
     from pathlib import Path
 
-    sumber = (Path(__file__).resolve().parent.parent / nama_berkas).read_text(
+    sumber = (Path(__file__).resolve().parent / nama_berkas).read_text(
         encoding="utf-8"
     )
     for frasa in _TEKST_YANG_TIDAK_BOLEH_MUNCUL:

@@ -2,6 +2,7 @@
 
 > **Aplikasi live:** **https://kospace.streamlit.app/**
 > **Repositori:** **https://github.com/permatarayya22-stack/rayya.git**
+> **Dokumentasi lengkap (PDF):** [dokumentasi-uas-kospace.pdf](dokumentasi-uas-kospace.pdf)
 
 Aplikasi administrasi kos berbasis web dengan **tiga peran terpisah** (**Owner**, **Admin**, **Penghuni**), jejak audit pembatalan transaksi, dan **Dashboard Keputusan Bisnis** yang angkanya dijamin **100% konsisten** dengan ekspor CSV. Dibangun dengan **Python + Streamlit + SQLite**, diuji otomatis dengan **pytest**.
 
@@ -38,7 +39,7 @@ Pemilik kos rumahan (10–30 kamar) umumnya mencatat sewa dan pembayaran di buku
 | Permata Rayya A. A. | 4.52.24.3.21 | Ketua kelompok · desain basis data & aturan bisnis (`db.py`, `logic.py`) |
 | Alya Nafisah | 4.52.24.3.02 | Modul autentikasi & otorisasi tiga peran (`auth.py`, `users.py`) |
 | Marensya Aurellya | 4.52.24.3.15 | Antarmuka & dashboard keputusan bisnis (`ui.py`, `views/dashboard.py`) |
-| Shintia Nova P. A. | 4.52.24.3.25 | Pengujian otomatis, dokumentasi, dan ekspor laporan (`tests/`, `docs/`) |
+| Shintia Nova P. A. | 4.52.24.3.25 | Pengujian otomatis, dokumentasi, dan ekspor laporan (`test_*.py` di root, `docs/`) |
 
 Dosen pengampu: **Dwi Budi Santoso, S.Kom., M.Kom.**
 
@@ -137,6 +138,8 @@ Bila PowerShell menolak aktivasi, jalankan sekali: `Set-ExecutionPolicy -Scope C
 ```bash
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
+# untuk menjalankan pengujian + tangkapan layar (menambahkan pytest & playwright):
+python -m pip install -r requirements-uji.txt
 ```
 
 ### 4. Siapkan password akun demo (sekali saja)
@@ -172,22 +175,24 @@ pytest
 Keluaran yang diharapkan:
 
 ```text
-======================== 89 passed in 86.00s (0:01:25) ========================
+====================== 114 passed in 123.97s (0:02:03) =======================
 ```
 
-Rincian 89 tes:
+Rincian 114 tes:
 
 | Berkas | Jumlah | Cakupan |
 |---|---:|---|
-| `tests/test_hak_akses.py` | 33 | Login valid/salah, akun menunggu verifikasi, verifikasi hash Argon2, ganti password, penolakan server-side untuk Owner & Penghuni (data DB terbukti tidak berubah), Admin boleh menulis, **regresi teks hak akses Owner** |
-| `tests/test_laporan.py` | 17 | KPI per periode, pemisahan periode vs kondisi kini, pembanding bulan penuh sebelumnya, periode kosong tanpa `ZeroDivisionError`, eksklusi transaksi batal, **kesetaraan 100% dashboard ↔ CSV** |
-| `tests/test_transaksi.py` | 12 | Stempel pembuat, soft-cancel menyimpan 4 kolom audit, penolakan tanpa alasan, kamar kembali `Tersedia` setelah sewa dibatalkan, pembatalan muncul di linimasa, penghuni tertaut akun tidak boleh dihapus |
-| `tests/test_keamanan.py` | 25 | Password disimpan sebagai hash Argon2id (bukan teks biasa), login terkunci setelah percobaan gagal beruntun, reset password paksa oleh Admin mengharuskan ganti password, penolakan peran tidak mengubah data & log, **regresi celah jalur `oleh_penghuni=True`** |
+| `test_data_awal.py` | 11 | Database kosong (tanpa `.db`) otomatis dibuatkan skema lengkap + indeks unik parsial `uq_bayar_aktif ... WHERE dibatalkan = 0`; 25 kamar standar; simulasi multi-periode Okt–Des 2026 (transaksi aktif, transaksi batal + jejak audit, tagihan terlambat); idempoten; lapisan root `data_awal.py`/`seed_transaksi.py` |
+| `test_hak_akses.py` | 35 | Login valid/salah, akun menunggu verifikasi, verifikasi hash Argon2, ganti password, penolakan server-side untuk Owner & Penghuni (data DB terbukti tidak berubah), Admin boleh menulis, **regresi teks hak akses Owner** |
+| `test_keamanan.py` | 25 | Password disimpan sebagai hash Argon2id (bukan teks biasa), login terkunci setelah percobaan gagal beruntun, reset password paksa oleh Admin mengharuskan ganti password, penolakan peran tidak mengubah data & log, **regresi celah jalur `oleh_penghuni=True`** |
+| `test_laporan.py` | 17 | KPI per periode, pemisahan periode vs kondisi kini, pembanding bulan penuh sebelumnya, periode kosong tanpa `ZeroDivisionError`, eksklusi transaksi batal, **kesetaraan 100% dashboard ↔ CSV** |
+| `test_owner.py` | 12 | Sudut pandang Owner: kartu KPI, hak lihat & ekspor (tolak Penghuni), **paritas kartu KPI ↔ CSV 100%**, prioritas tindak lanjut, nama berkas CSV |
+| `test_transaksi.py` | 14 | Stempel pembuat, soft-cancel menyimpan 4 kolom audit, penolakan tanpa alasan, kamar kembali `Tersedia` setelah sewa dibatalkan, pembatalan muncul di linimasa, penghuni tertaut akun tidak boleh dihapus, **bayar ulang periode sama setelah dibatalkan** (indeks unik parsial) |
 
 Untuk berkas tertentu saja:
 
 ```bash
-pytest tests/test_hak_akses.py -v
+pytest test_hak_akses.py -v
 ```
 
 > Tes memakai database sementara di `tmp_path` (fixture `app_env`), jadi **tidak menyentuh** `kospace.db` milik Anda.
@@ -298,7 +303,22 @@ Jatuh tempo pembayaran adalah **tanggal 10** setiap bulan. Tipe kamar: **Tipe A*
 ```text
 kospace/
 ├── app.py                        # Entry point Streamlit: sidebar & navigasi per peran
-├── requirements.txt              # Dependensi Python
+├── database.py                   # Root: skema SQLite, koneksi, transaksi (lapisan tipis → kospace.db & kospace.logic)
+├── keamanan.py                   # Root: Argon2id, login, ganti sandi paksa, kelola akun (→ kospace.auth & kospace.users)
+├── laporan.py                    # Root: rekap periode, KPI, pembanding setara, ekspor CSV (→ kospace.logic)
+├── laporan_owner.py              # Root: kartu KPI, prioritas tindak lanjut, CSV Owner
+├── data_awal.py                  # Root: inisialisasi DB kosong + 25 kamar + simulasi multi-periode
+├── seed_transaksi.py             # Root: muat ulang / reset lalu muat simulasi transaksi
+├── requirements.txt              # Dependensi aplikasi
+├── requirements-uji.txt          # Dependensi pengujian: -r requirements.txt + pytest + playwright
+├── conftest.py                   # Fixture pytest: app_env & login (database sementara)
+├── test_data_awal.py             # Tes auto-init DB kosong & simulasi multi-periode
+├── test_hak_akses.py             # Tes otorisasi & autentikasi per peran
+├── test_keamanan.py              # Tes keamanan password, lockout, reset paksa
+├── test_laporan.py               # Tes rekap, KPI periode vs kondisi kini, konsistensi CSV
+├── test_owner.py                 # Tes sudut pandang Owner: kartu KPI, prioritas, CSV
+├── test_transaksi.py             # Tes transaksi, soft-cancel, bayar ulang periode sama
+├── dokumentasi-uas-kospace.pdf   # Gabungan README + docs/01–04 dalam satu PDF
 ├── README.md                     # Dokumen ini
 ├── .gitignore
 ├── .streamlit/
@@ -330,19 +350,19 @@ kospace/
 │       ├── verifikasi.py         # Verifikasi pendaftaran akun Penghuni
 │       ├── pengaturan.py         # Akun pengguna, ekspor CSV/ZIP, pemeliharaan
 │       └── portal.py             # Portal mandiri Penghuni
-├── tests/
-│   ├── conftest.py               # Fixture app_env & login (DB sementara)
-│   ├── test_hak_akses.py         # Tes otorisasi & autentikasi
-│   ├── test_keamanan.py          # Tes keamanan password, lockout, reset paksa
-│   ├── test_laporan.py           # Tes rekap, KPI, konsistensi CSV
-│   └── test_transaksi.py         # Tes transaksi & soft-cancel
 └── docs/
     ├── 01_erd_dan_kamus_data.md
     ├── 02_rancangan_akses_dan_dasbor.md
     ├── 03_hasil_pengujian.md
     ├── 04_panduan_pengguna.md
-    └── tampilan/                 # Tangkapan layar untuk dokumentasi
+    └── tampilan/                 # Tangkapan layar untuk dokumentasi (semua gambar .png/.jpg)
 ```
+
+> **Catatan penamaan root.** Berkas `.py` di root (`database.py`, `keamanan.py`,
+> `laporan.py`, `laporan_owner.py`, `data_awal.py`, `seed_transaksi.py`) adalah
+> **lapisan tipis** yang meneruskan simbol dari paket `kospace/` — tidak ada logika
+> bisnis yang digandakan, sehingga `app.py`, skrip, dan tes tetap memakai satu sumber
+> kebenaran. Penamaan ini mengikuti pola repositori acuan dosen (`uasp-main`).
 
 ---
 
@@ -464,11 +484,11 @@ Kami mencantumkan sumber rujukan dan penggunaan bantuan AI secara jujur dan terb
 Sebagian kode, tes, dan dokumentasi dalam proyek ini disusun **dengan bantuan asisten AI** (Gemini dan WorkBuddy AI), khususnya untuk:
 
 - penyusunan kerangka matriks izin terpusat (`PERMISSIONS`) dan fungsi `require()`;
-- penulisan **89 tes** `pytest` beserta fixture database sementara;
+- penulisan **114 tes** `pytest` beserta fixture database sementara; berkas root `database.py`, `keamanan.py`, `laporan.py`, `laporan_owner.py`, `data_awal.py`, `seed_transaksi.py`;
 - perancangan ulang data simulasi tiga periode;
 - penyuntingan awal dokumen di folder `docs/`.
 
-**Semua keluaran AI telah kami tinjau, uji, dan sesuaikan sendiri.** Keputusan desain — pembagian tugas tiga peran, aturan bisnis, skema basis data, dan pemilihan KPI dashboard — merupakan hasil diskusi kelompok dan bukan keluaran mentah dari AI. Setiap baris kode yang berjalan telah diverifikasi lewat `pytest` (**89 tes lulus**) dan pengujian black-box manual (23 skenario, lihat `docs/03_hasil_pengujian.md`). Bila terdapat kekeliruan, sepenuhnya menjadi tanggung jawab kelompok.
+**Semua keluaran AI telah kami tinjau, uji, dan sesuaikan sendiri.** Keputusan desain — pembagian tugas tiga peran, aturan bisnis, skema basis data, dan pemilihan KPI dashboard — merupakan hasil diskusi kelompok dan bukan keluaran mentah dari AI. Setiap baris kode yang berjalan telah diverifikasi lewat `pytest` (**114 tes lulus**) dan pengujian black-box manual (23 skenario, lihat `docs/03_hasil_pengujian.md`). Bila terdapat kekeliruan, sepenuhnya menjadi tanggung jawab kelompok.
 
 ---
 

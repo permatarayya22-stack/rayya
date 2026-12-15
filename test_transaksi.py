@@ -194,3 +194,65 @@ def test_penghuni_tertaut_akun_tidak_bisa_dihapus(app_env, login):
     logic.delete_penghuni_aman("P003")
     sesudah = _jumlah(app_env["path"])
     assert sesudah["penghuni"] == sebelum["penghuni"] - 1
+
+
+# ---------------------------------------------------------------------------
+# 5. Pembayaran ulang pada periode yang SAMA setelah pembatalan (U02)
+# ---------------------------------------------------------------------------
+def test_bayar_ulang_periode_sama_setelah_dibatalkan(app_env, login):
+    """Periode yang sama boleh dibayar lagi setelah pembayaran lama dibatalkan."""
+    login("admin.uji")
+    # BY002 = S001 periode November 2026 (aktif).
+    with pytest.raises(logic.BusinessError) as info:
+        logic.create_pembayaran("S001", 11, 2026, "2026-11-10", 1_500_000)
+    assert "sudah memiliki pembayaran" in str(info.value).lower()
+
+    # Batalkan pembayaran lama -> baris tetap ada (soft-cancel).
+    logic.cancel_pembayaran("BY002", "Transfer ganda, dikoreksi Admin")
+    assert db.get_pembayaran("BY002")["dibatalkan"] == 1
+
+    # Pembayaran ulang untuk periode yang sama kini DITERIMA.
+    baru = logic.create_pembayaran("S001", 11, 2026, "2026-11-12", 1_500_000)
+    assert baru != "BY002"
+    row = db.get_pembayaran(baru)
+    assert row["dibatalkan"] == 0
+    assert row["periode_bulan"] == 11 and row["periode_tahun"] == 2026
+    assert row["nominal"] == 1_500_000
+    assert row["dibuat_oleh"] == "admin.uji"
+
+    # Rekap kembali menghitung pembayaran baru; baris lama tetap terjejak.
+    rekap = logic.rekap_bisnis(11, 2026)
+    assert rekap["pendapatan_periode"] == 3_000_000
+    assert rekap["transaksi_periode"] == 2
+    assert rekap["jumlah_batal_bayar"] >= 1
+    assert _hitung(app_env["path"], "SELECT COUNT(*) FROM pembayaran") == 4
+
+
+def test_indeks_unik_parsial_hanya_untuk_pembayaran_aktif(app_env, login):
+    """`uq_bayar_aktif` mencegah duplikat aktif, tetapi mengizinkan baris batal."""
+    login("admin.uji")
+    logic.cancel_pembayaran("BY001", "Salah input nominal")
+    # Baris batal tetap ada di tabel -> dua baris untuk S001/Oktober 2026.
+    assert _hitung(
+        app_env["path"],
+        "SELECT COUNT(*) FROM pembayaran WHERE id_sewa = 'S001' "
+        "AND periode_bulan = 10 AND periode_tahun = 2026",
+    ) == 1
+
+    # Pembayaran aktif pengganti untuk periode yang sama.
+    baru = logic.create_pembayaran("S001", 10, 2026, "2026-10-07", 1_500_000)
+    assert _hitung(
+        app_env["path"],
+        "SELECT COUNT(*) FROM pembayaran WHERE id_sewa = 'S001' "
+        "AND periode_bulan = 10 AND periode_tahun = 2026 AND dibatalkan = 0",
+    ) == 1
+    assert _hitung(
+        app_env["path"],
+        "SELECT COUNT(*) FROM pembayaran WHERE id_sewa = 'S001' "
+        "AND periode_bulan = 10 AND periode_tahun = 2026",
+    ) == 2
+
+    # Duplikat aktif (BY001 tetap aktif) tetap ditolak di lapisan logika.
+    with pytest.raises(logic.BusinessError):
+        logic.create_pembayaran("S001", 10, 2026, "2026-10-08", 1_500_000)
+    assert db.get_pembayaran(baru)["dibatalkan"] == 0

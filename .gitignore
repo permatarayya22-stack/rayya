@@ -1,4 +1,6 @@
-# --- Python ---
+# --- Workspace metadata & build scratch (WorkBuddy AI) ---
+.workbuddy-ai/
+
 __pycache__/
 *.pyc
 *.pyo

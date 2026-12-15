@@ -1,7 +1,7 @@
 # 03 · Hasil Pengujian
 
 Dokumen ini memuat **hasil pengujian black-box** (23 skenario manual terhadap
-aplikasi berjalan) dan **hasil pengujian otomatis** (`pytest`, **89 tes**).
+aplikasi berjalan) dan **hasil pengujian otomatis** (`pytest`, **114 tes**).
 
 Lingkungan pengujian:
 
@@ -76,7 +76,7 @@ Tiga bukti berikut memperkuat klaim yang paling sering dipertanyakan penguji
 pytest
 ```
 
-Dijalankan dari **root proyek**. `tests/conftest.py` otomatis membuat database
+Dijalankan dari **root proyek**. `conftest.py` (di root) otomatis membuat database
 SQLite sementara yang terpisah untuk setiap tes, sehingga `kospace.db` asli
 tidak pernah tersentuh.
 
@@ -84,12 +84,14 @@ tidak pernah tersentuh.
 
 | Berkas | Jumlah tes | Cakupan |
 |---|---:|---|
-| `tests/conftest.py` | — | Fixture `app_env` (DB sementara + data uji minimal) dan `login` (sesi pengguna) |
-| `tests/test_hak_akses.py` | 34 | Login, hash password, ganti password, penolakan Owner & Penghuni, kewenangan Admin, **regresi deploy bersih**, **regresi teks hak akses Owner** |
-| `tests/test_keamanan.py` | 25 | **Penyimpanan password (Argon2id), lockout login, sandi sementara wajib-ganti, penolakan per peran tanpa mengubah data/log, regresi eskalasi hak akses** |
-| `tests/test_laporan.py` | 17 | KPI periode vs kondisi kini, pembatalan, periode kosong, paritas dasbor ↔ CSV |
-| `tests/test_transaksi.py` | 13 | Pencatatan, soft-cancel, jejak audit, pembebasan kamar, penghuni tertaut akun |
-| **Total** | **89** | |
+| `conftest.py` | — | Fixture `app_env` (DB sementara + data uji minimal) dan `login` (sesi pengguna) |
+| `test_data_awal.py` | 11 | **Auto-init DB kosong** (tabel lengkap, indeks unik parsial `uq_bayar_aktif ... WHERE dibatalkan = 0`, 25 kamar standar, simulasi 3 periode Okt–Des 2026 termasuk transaksi batal berjejak audit & tagihan terlambat), idempoten, lapisan root `data_awal.py`/`seed_transaksi.py` |
+| `test_hak_akses.py` | 35 | Login, hash password, ganti password, penolakan Owner & Penghuni, kewenangan Admin, **regresi deploy bersih**, **regresi teks hak akses Owner** |
+| `test_keamanan.py` | 25 | **Penyimpanan password (Argon2id), lockout login, sandi sementara wajib-ganti, penolakan per peran tanpa mengubah data/log, regresi eskalasi hak akses** |
+| `test_laporan.py` | 17 | KPI periode vs kondisi kini, pembatalan, periode kosong, paritas dasbor ↔ CSV |
+| `test_owner.py` | 12 | **Sudut pandang Owner** lewat `laporan_owner.py`: kartu KPI periode vs kondisi kini, hak lihat & ekspor (Penghuni ditolak), **paritas kartu KPI ↔ CSV 100%**, prioritas tindak lanjut, nama berkas CSV |
+| `test_transaksi.py` | 14 | Pencatatan, soft-cancel, jejak audit, pembebasan kamar, penghuni tertaut akun, **bayar ulang periode sama setelah dibatalkan** (indeks unik parsial) |
+| **Total** | **114** | |
 
 ### 2.3 Pemetaan tes ke kriteria UAS
 
@@ -104,108 +106,137 @@ tidak pernah tersentuh.
 | U02 & U06 Soft-cancel | `test_cancel_pembayaran_tidak_menghapus_baris`, `test_cancel_sewa_membebaskan_kamar`, `test_cancel_*_wajib_alasan` |
 | U07–U09 KPI periode vs kondisi kini | `test_kpi_periode_mengikuti_filter_bulan`, `test_kpi_kondisi_kini_tidak_berubah_oleh_filter`, `test_pembanding_nol_tidak_mengarang_persentase` |
 | U10 Prioritas tindak lanjut | `test_prioritas_tindak_lanjut_tersedia`, `test_prioritas_memuat_tagihan_terlambat` |
-| U11 Dasbor ↔ CSV identik | `test_csv_dibangun_dari_rekap_yang_sama`, `test_csv_mencerminkan_pembatalan` |
+| U11 Dasbor ↔ CSV identik | `test_csv_dibangun_dari_rekap_yang_sama`, `test_csv_mencerminkan_pembatalan`, `test_csv_owner_identik_dengan_kartu_kpi` |
+| Auto-init DB kosong + simulasi multi-periode | `test_bootstrap_dari_nol_membuat_tabel_lengkap`, `test_bootstrap_dari_nol_membuat_indeks_unik_parsial`, `test_bootstrap_dari_nol_memuat_simulasi_multi_periode`, `test_bootstrap_dua_kali_tidak_menggandakan_data` |
+| Bayar ulang periode sama setelah pembatalan | `test_bayar_ulang_periode_sama_setelah_dibatalkan`, `test_indeks_unik_parsial_hanya_untuk_pembayaran_aktif` |
+| Sudut pandang Owner (`laporan_owner.py`) | `test_kartu_kpi_owner_mengikuti_periode`, `test_kartu_kpi_kondisi_kini_sama_untuk_semua_periode`, `test_owner_boleh_melihat_laporan_dan_ekspor`, `test_penghuni_ditolak_ekspor_laporan`, `test_prioritas_tindak_lanjut_owner_tersedia` |
 
 ### 2.4 Keluaran `pytest -v` (lengkap)
 
 ```text
 ============================= test session starts =============================
-platform win32 -- Python 3.13.14, pytest-9.2.0, pluggy-1.7.0
+platform win32 -- Python 3.13.14, pytest-9.2.0, pluggy-1.7.0 -- C:\Users\LENOVO\WorkBuddy AI\2026-12-14-15-36-40\.venv\Scripts\python.exe
+cachedir: .pytest_cache
 rootdir: C:\Users\LENOVO\WorkBuddy AI\2026-12-14-15-36-40
 plugins: anyio-4.16.0
-collected 89 items
+collecting ... collected 114 items
 
-tests/test_hak_akses.py::test_login_berhasil_mengembalikan_peran PASSED  [  1%]
-tests/test_hak_akses.py::test_login_owner_dikenali_sebagai_owner PASSED  [  2%]
-tests/test_hak_akses.py::test_login_password_salah_ditolak PASSED        [  3%]
-tests/test_hak_akses.py::test_login_username_tidak_dikenal_ditolak PASSED [  4%]
-tests/test_hak_akses.py::test_login_akun_menunggu_verifikasi_ditolak PASSED [  5%]
-tests/test_hak_akses.py::test_password_disimpan_sebagai_hash_bukan_teks_biasa PASSED [  6%]
-tests/test_hak_akses.py::test_ganti_password_memakai_verifikasi_hash PASSED [  7%]
-tests/test_hak_akses.py::test_ganti_password_menolak_password_lama_salah PASSED [  8%]
-tests/test_hak_akses.py::test_ganti_password_menolak_konfirmasi_tidak_sama PASSED [ 10%]
-tests/test_hak_akses.py::test_owner_ditolak_untuk_aksi_tulis[tambah kamar] PASSED [ 11%]
-tests/test_hak_akses.py::test_owner_ditolak_untuk_aksi_tulis[ubah kamar] PASSED [ 12%]
-tests/test_hak_akses.py::test_owner_ditolak_untuk_aksi_tulis[hapus kamar] PASSED [ 13%]
-tests/test_hak_akses.py::test_owner_ditolak_untuk_aksi_tulis[tambah penghuni] PASSED [ 14%]
-tests/test_hak_akses.py::test_owner_ditolak_untuk_aksi_tulis[batalkan pembayaran] PASSED [ 15%]
-tests/test_hak_akses.py::test_owner_tidak_dianggap_admin PASSED          [ 16%]
-tests/test_hak_akses.py::test_owner_boleh_membaca_laporan_dan_mengekspor PASSED [ 17%]
-tests/test_hak_akses.py::test_owner_tidak_boleh_membuat_akun_admin PASSED [ 19%]
-tests/test_hak_akses.py::test_owner_tidak_boleh_memverifikasi_akun PASSED [ 20%]
-tests/test_hak_akses.py::test_penghuni_hanya_boleh_bayar_sewa_sendiri PASSED [ 21%]
-tests/test_hak_akses.py::test_penghuni_boleh_bayar_sewa_sendiri PASSED   [ 22%]
-tests/test_hak_akses.py::test_penghuni_ditolak_mengelola_data_induk PASSED [ 23%]
-tests/test_hak_akses.py::test_penghuni_tidak_boleh_melihat_data_penghuni_lain PASSED [ 24%]
-tests/test_hak_akses.py::test_penghuni_tidak_boleh_menghapus_atau_membatalkan_sewa PASSED [ 25%]
-tests/test_hak_akses.py::test_admin_boleh_mengelola_data_induk PASSED    [ 26%]
-tests/test_hak_akses.py::test_admin_boleh_memverifikasi_akun_penghuni PASSED [ 28%]
-tests/test_hak_akses.py::test_admin_boleh_membuat_akun_baru PASSED       [ 29%]
-tests/test_hak_akses.py::test_admin_tidak_boleh_menghapus_transaksi_berjejak PASSED [ 30%]
-tests/test_hak_akses.py::test_tanpa_sesi_penulisan_diizinkan_untuk_bootstrap PASSED [ 31%]
-tests/test_hak_akses.py::test_database_url_jatuh_ke_sqlite_lokal PASSED  [ 32%]
-tests/test_hak_akses.py::test_seed_demo_tidak_gagal_tanpa_akun_terkonfigurasi PASSED [ 33%]
-tests/test_hak_akses.py::test_tidak_ada_teks_yang_memberi_hak_tulis_ke_owner[kospace/views/pengaturan.py] PASSED [ 34%]
-tests/test_hak_akses.py::test_tidak_ada_teks_yang_memberi_hak_tulis_ke_owner[kospace/views/login.py] PASSED [ 35%]
-tests/test_hak_akses.py::test_tidak_ada_teks_yang_memberi_hak_tulis_ke_owner[kospace/views/verifikasi.py] PASSED [ 37%]
-tests/test_hak_akses.py::test_owner_tidak_punya_hak_tulis_di_permission_matrix PASSED [ 38%]
-tests/test_hak_akses.py::test_owner_tidak_bisa_mengelola_akun_walau_memaksa_aksi PASSED [ 39%]
-tests/test_keamanan.py::test_password_tidak_disimpan_sebagai_teks_biasa[owner.uji-owner.uji.2026#ok] PASSED [ 40%]
-tests/test_keamanan.py::test_password_tidak_disimpan_sebagai_teks_biasa[admin.uji-admin.uji.2026#ok] PASSED [ 41%]
-tests/test_keamanan.py::test_password_tidak_disimpan_sebagai_teks_biasa[penghuni.uji-penghuni.uji.2026#ok] PASSED [ 42%]
-tests/test_keamanan.py::test_password_sama_menghasilkan_hash_berbeda PASSED [ 43%]
-tests/test_keamanan.py::test_password_salah_tidak_pernah_lolos_verifikasi PASSED [ 44%]
-tests/test_keamanan.py::test_login_tidak_mengembalikan_hash_ke_pemanggil PASSED [ 46%]
-tests/test_keamanan.py::test_akun_terkunci_setelah_percobaan_gagal_beruntun PASSED [ 47%]
-tests/test_keamanan.py::test_akun_terkunci_menolak_password_yang_benar PASSED [ 48%]
-tests/test_keamanan.py::test_login_sukses_mereset_penghitung_kegagalan PASSED [ 49%]
-tests/test_keamanan.py::test_kunci_akun_tidak_menyentuh_akun_lain PASSED [ 50%]
-tests/test_keamanan.py::test_username_tidak_dikenal_tetap_menghabiskan_waktu_verifikasi PASSED [ 51%]
-tests/test_keamanan.py::test_admin_reset_password_menandai_wajib_ganti PASSED [ 52%]
-tests/test_keamanan.py::test_sandi_sementara_berlaku_dan_memaksa_ganti PASSED [ 53%]
-tests/test_keamanan.py::test_admin_tidak_boleh_reset_password_akun_owner PASSED [ 55%]
-tests/test_keamanan.py::test_owner_tidak_boleh_reset_password_siapa_pun PASSED [ 56%]
-tests/test_keamanan.py::test_ganti_password_menolak_sandi_terlalu_pendek PASSED [ 57%]
-tests/test_keamanan.py::test_ganti_password_menolak_sandi_sama_dengan_lama PASSED [ 58%]
-tests/test_keamanan.py::test_penghuni_ditolak_membatalkan_transaksi_tanpa_ubah_data PASSED [ 59%]
-tests/test_keamanan.py::test_penghuni_ditolak_mengubah_kamar_tanpa_ubah_data PASSED [ 60%]
-tests/test_keamanan.py::test_owner_ditolak_menambah_dan_membatalkan_transaksi PASSED [ 61%]
-tests/test_keamanan.py::test_owner_ditolak_mengubah_akun_pengguna PASSED [ 62%]
-tests/test_keamanan.py::test_penolakan_menghasilkan_pesan_izin_bukan_galat_validasi PASSED [ 64%]
-tests/test_keamanan.py::test_jalur_oleh_penghuni_tetap_menolak_owner[owner.uji] PASSED [ 65%]
-tests/test_keamanan.py::test_admin_boleh_mencatat_lewat_jalur_oleh_penghuni PASSED [ 66%]
-tests/test_keamanan.py::test_penghuni_tidak_boleh_membayar_sewa_orang_lain PASSED [ 67%]
-tests/test_laporan.py::test_kpi_periode_mengikuti_filter_bulan PASSED    [ 68%]
-tests/test_laporan.py::test_label_periode_pada_rekap PASSED              [ 69%]
-tests/test_laporan.py::test_sewa_baru_dihitung_per_periode PASSED        [ 70%]
-tests/test_laporan.py::test_kpi_kondisi_kini_tidak_berubah_oleh_filter PASSED [ 71%]
-tests/test_laporan.py::test_okupansi_dihitung_dari_kamar_terisi PASSED   [ 73%]
-tests/test_laporan.py::test_okupansi_berubah_setelah_sewa_dibatalkan PASSED [ 74%]
-tests/test_laporan.py::test_pendapatan_mengecualikan_transaksi_dibatalkan PASSED [ 75%]
-tests/test_laporan.py::test_periode_kosong_tidak_error PASSED            [ 76%]
-tests/test_laporan.py::test_pembanding_nol_tidak_mengarang_persentase PASSED [ 77%]
-tests/test_laporan.py::test_pertumbuhan_dihitung_terhadap_bulan_sebelumnya PASSED [ 78%]
-tests/test_laporan.py::test_pembanding_memakai_bulan_penuh_sebelumnya PASSED [ 79%]
-tests/test_laporan.py::test_csv_dibangun_dari_rekap_yang_sama PASSED     [ 80%]
-tests/test_laporan.py::test_csv_kolom_lengkap PASSED                     [ 82%]
-tests/test_laporan.py::test_csv_mencerminkan_pembatalan PASSED           [ 83%]
-tests/test_laporan.py::test_prioritas_tindak_lanjut_tersedia PASSED      [ 84%]
-tests/test_laporan.py::test_prioritas_memuat_tagihan_terlambat PASSED    [ 85%]
-tests/test_laporan.py::test_dashboard_metrics_konsisten_dengan_rekap PASSED [ 86%]
-tests/test_transaksi.py::test_create_sewa_menyimpan_pembuat PASSED       [ 87%]
-tests/test_transaksi.py::test_create_pembayaran_menyimpan_pembuat PASSED [ 88%]
-tests/test_transaksi.py::test_cancel_pembayaran_tidak_menghapus_baris PASSED [ 89%]
-tests/test_transaksi.py::test_cancel_pembayaran_wajib_alasan PASSED      [ 91%]
-tests/test_transaksi.py::test_cancel_pembayaran_dua_kali_ditolak PASSED  [ 92%]
-tests/test_transaksi.py::test_cancel_sewa_membebaskan_kamar PASSED       [ 93%]
-tests/test_transaksi.py::test_cancel_sewa_wajib_alasan PASSED            [ 94%]
-tests/test_transaksi.py::test_cancel_sewa_ditolak_bila_ada_pembayaran_aktif PASSED [ 95%]
-tests/test_transaksi.py::test_pembayaran_dibatalkan_tidak_dihitung_pendapatan PASSED [ 96%]
-tests/test_transaksi.py::test_sewa_dibatalkan_tidak_membuat_tagihan_palsu PASSED [ 97%]
-tests/test_transaksi.py::test_jejak_pembatalan_muncul_di_riwayat PASSED  [ 98%]
-tests/test_transaksi.py::test_penghuni_tertaut_akun_tidak_bisa_dihapus PASSED [100%]
+test_data_awal.py::test_bootstrap_dari_nol_membuat_tabel_lengkap PASSED  [  0%]
+test_data_awal.py::test_bootstrap_dari_nol_membuat_indeks_unik_parsial PASSED [  1%]
+test_data_awal.py::test_bootstrap_dari_nol_membuat_25_kamar_standar PASSED [  2%]
+test_data_awal.py::test_bootstrap_dari_nol_memuat_simulasi_multi_periode PASSED [  3%]
+test_data_awal.py::test_simulasi_memuat_transaksi_dibatalkan_dengan_jejak_audit PASSED [  4%]
+test_data_awal.py::test_simulasi_memuat_tagihan_terlambat_dan_kamar_kosong PASSED [  5%]
+test_data_awal.py::test_rekap_simulasi_periode_pertama_sampai_terakhir_valid PASSED [  6%]
+test_data_awal.py::test_bootstrap_dua_kali_tidak_menggandakan_data PASSED [  7%]
+test_data_awal.py::test_data_awal_bootstrap_database_mengisi_database_kosong PASSED [  7%]
+test_data_awal.py::test_seed_transaksi_ringkasan_sama_dengan_database PASSED [  8%]
+test_data_awal.py::test_muat_simulasi_ulang_menghasilkan_angka_sama PASSED [  9%]
+test_hak_akses.py::test_login_berhasil_mengembalikan_peran PASSED        [ 10%]
+test_hak_akses.py::test_login_owner_dikenali_sebagai_owner PASSED        [ 11%]
+test_hak_akses.py::test_login_password_salah_ditolak PASSED              [ 12%]
+test_hak_akses.py::test_login_username_tidak_dikenal_ditolak PASSED      [ 13%]
+test_hak_akses.py::test_login_akun_menunggu_verifikasi_ditolak PASSED    [ 14%]
+test_hak_akses.py::test_password_disimpan_sebagai_hash_bukan_teks_biasa PASSED [ 14%]
+test_hak_akses.py::test_ganti_password_memakai_verifikasi_hash PASSED    [ 15%]
+test_hak_akses.py::test_ganti_password_menolak_password_lama_salah PASSED [ 16%]
+test_hak_akses.py::test_ganti_password_menolak_konfirmasi_tidak_sama PASSED [ 17%]
+test_hak_akses.py::test_owner_ditolak_untuk_aksi_tulis[tambah kamar] PASSED [ 18%]
+test_hak_akses.py::test_owner_ditolak_untuk_aksi_tulis[ubah kamar] PASSED [ 19%]
+test_hak_akses.py::test_owner_ditolak_untuk_aksi_tulis[hapus kamar] PASSED [ 20%]
+test_hak_akses.py::test_owner_ditolak_untuk_aksi_tulis[tambah penghuni] PASSED [ 21%]
+test_hak_akses.py::test_owner_ditolak_untuk_aksi_tulis[batalkan pembayaran] PASSED [ 21%]
+test_hak_akses.py::test_owner_tidak_dianggap_admin PASSED                [ 22%]
+test_hak_akses.py::test_owner_boleh_membaca_laporan_dan_mengekspor PASSED [ 23%]
+test_hak_akses.py::test_owner_tidak_boleh_membuat_akun_admin PASSED      [ 24%]
+test_hak_akses.py::test_owner_tidak_boleh_memverifikasi_akun PASSED      [ 25%]
+test_hak_akses.py::test_penghuni_hanya_boleh_bayar_sewa_sendiri PASSED   [ 26%]
+test_hak_akses.py::test_penghuni_boleh_bayar_sewa_sendiri PASSED         [ 27%]
+test_hak_akses.py::test_penghuni_ditolak_mengelola_data_induk PASSED     [ 28%]
+test_hak_akses.py::test_penghuni_tidak_boleh_melihat_data_penghuni_lain PASSED [ 28%]
+test_hak_akses.py::test_penghuni_tidak_boleh_menghapus_atau_membatalkan_sewa PASSED [ 29%]
+test_hak_akses.py::test_admin_boleh_mengelola_data_induk PASSED          [ 30%]
+test_hak_akses.py::test_admin_boleh_memverifikasi_akun_penghuni PASSED   [ 31%]
+test_hak_akses.py::test_admin_boleh_membuat_akun_baru PASSED             [ 32%]
+test_hak_akses.py::test_admin_tidak_boleh_menghapus_transaksi_berjejak PASSED [ 33%]
+test_hak_akses.py::test_tanpa_sesi_penulisan_diizinkan_untuk_bootstrap PASSED [ 34%]
+test_hak_akses.py::test_database_url_jatuh_ke_sqlite_lokal PASSED        [ 35%]
+test_hak_akses.py::test_seed_demo_tidak_gagal_tanpa_akun_terkonfigurasi PASSED [ 35%]
+test_hak_akses.py::test_tidak_ada_teks_yang_memberi_hak_tulis_ke_owner[kospace/views/pengaturan.py] PASSED [ 36%]
+test_hak_akses.py::test_tidak_ada_teks_yang_memberi_hak_tulis_ke_owner[kospace/views/login.py] PASSED [ 37%]
+test_hak_akses.py::test_tidak_ada_teks_yang_memberi_hak_tulis_ke_owner[kospace/views/verifikasi.py] PASSED [ 38%]
+test_hak_akses.py::test_owner_tidak_punya_hak_tulis_di_permission_matrix PASSED [ 39%]
+test_hak_akses.py::test_owner_tidak_bisa_mengelola_akun_walau_memaksa_aksi PASSED [ 40%]
+test_keamanan.py::test_password_tidak_disimpan_sebagai_teks_biasa[owner.uji-owner.uji.2026#ok] PASSED [ 41%]
+test_keamanan.py::test_password_tidak_disimpan_sebagai_teks_biasa[admin.uji-admin.uji.2026#ok] PASSED [ 42%]
+test_keamanan.py::test_password_tidak_disimpan_sebagai_teks_biasa[penghuni.uji-penghuni.uji.2026#ok] PASSED [ 42%]
+test_keamanan.py::test_password_sama_menghasilkan_hash_berbeda PASSED    [ 43%]
+test_keamanan.py::test_password_salah_tidak_pernah_lolos_verifikasi PASSED [ 44%]
+test_keamanan.py::test_login_tidak_mengembalikan_hash_ke_pemanggil PASSED [ 45%]
+test_keamanan.py::test_akun_terkunci_setelah_percobaan_gagal_beruntun PASSED [ 46%]
+test_keamanan.py::test_akun_terkunci_menolak_password_yang_benar PASSED  [ 47%]
+test_keamanan.py::test_login_sukses_mereset_penghitung_kegagalan PASSED  [ 48%]
+test_keamanan.py::test_kunci_akun_tidak_menyentuh_akun_lain PASSED       [ 49%]
+test_keamanan.py::test_username_tidak_dikenal_tetap_menghabiskan_waktu_verifikasi PASSED [ 50%]
+test_keamanan.py::test_admin_reset_password_menandai_wajib_ganti PASSED  [ 50%]
+test_keamanan.py::test_sandi_sementara_berlaku_dan_memaksa_ganti PASSED  [ 51%]
+test_keamanan.py::test_admin_tidak_boleh_reset_password_akun_owner PASSED [ 52%]
+test_keamanan.py::test_owner_tidak_boleh_reset_password_siapa_pun PASSED [ 53%]
+test_keamanan.py::test_ganti_password_menolak_sandi_terlalu_pendek PASSED [ 54%]
+test_keamanan.py::test_ganti_password_menolak_sandi_sama_dengan_lama PASSED [ 55%]
+test_keamanan.py::test_penghuni_ditolak_membatalkan_transaksi_tanpa_ubah_data PASSED [ 56%]
+test_keamanan.py::test_penghuni_ditolak_mengubah_kamar_tanpa_ubah_data PASSED [ 57%]
+test_keamanan.py::test_owner_ditolak_menambah_dan_membatalkan_transaksi PASSED [ 57%]
+test_keamanan.py::test_owner_ditolak_mengubah_akun_pengguna PASSED       [ 58%]
+test_keamanan.py::test_penolakan_menghasilkan_pesan_izin_bukan_galat_validasi PASSED [ 59%]
+test_keamanan.py::test_jalur_oleh_penghuni_tetap_menolak_owner[owner.uji] PASSED [ 60%]
+test_keamanan.py::test_admin_boleh_mencatat_lewat_jalur_oleh_penghuni PASSED [ 61%]
+test_keamanan.py::test_penghuni_tidak_boleh_membayar_sewa_orang_lain PASSED [ 62%]
+test_laporan.py::test_kpi_periode_mengikuti_filter_bulan PASSED          [ 63%]
+test_laporan.py::test_label_periode_pada_rekap PASSED                    [ 64%]
+test_laporan.py::test_sewa_baru_dihitung_per_periode PASSED              [ 64%]
+test_laporan.py::test_kpi_kondisi_kini_tidak_berubah_oleh_filter PASSED  [ 65%]
+test_laporan.py::test_okupansi_dihitung_dari_kamar_terisi PASSED         [ 66%]
+test_laporan.py::test_okupansi_berubah_setelah_sewa_dibatalkan PASSED    [ 67%]
+test_laporan.py::test_pendapatan_mengecualikan_transaksi_dibatalkan PASSED [ 68%]
+test_laporan.py::test_periode_kosong_tidak_error PASSED                  [ 69%]
+test_laporan.py::test_pembanding_nol_tidak_mengarang_persentase PASSED   [ 70%]
+test_laporan.py::test_pertumbuhan_dihitung_terhadap_bulan_sebelumnya PASSED [ 71%]
+test_laporan.py::test_pembanding_memakai_bulan_penuh_sebelumnya PASSED   [ 71%]
+test_laporan.py::test_csv_dibangun_dari_rekap_yang_sama PASSED           [ 72%]
+test_laporan.py::test_csv_kolom_lengkap PASSED                           [ 73%]
+test_laporan.py::test_csv_mencerminkan_pembatalan PASSED                 [ 74%]
+test_laporan.py::test_prioritas_tindak_lanjut_tersedia PASSED            [ 75%]
+test_laporan.py::test_prioritas_memuat_tagihan_terlambat PASSED          [ 76%]
+test_laporan.py::test_dashboard_metrics_konsisten_dengan_rekap PASSED    [ 77%]
+test_owner.py::test_kartu_kpi_owner_mengikuti_periode PASSED             [ 78%]
+test_owner.py::test_kartu_kpi_kondisi_kini_sama_untuk_semua_periode PASSED [ 78%]
+test_owner.py::test_ringkasan_owner_identik_dengan_rekap_bisnis PASSED   [ 79%]
+test_owner.py::test_owner_boleh_melihat_laporan_dan_ekspor PASSED        [ 80%]
+test_owner.py::test_penghuni_ditolak_ekspor_laporan PASSED               [ 81%]
+test_owner.py::test_owner_tidak_bisa_menulis_lewat_laporan_owner PASSED  [ 82%]
+test_owner.py::test_csv_owner_identik_dengan_kartu_kpi PASSED            [ 83%]
+test_owner.py::test_csv_owner_kolom_lengkap PASSED                       [ 84%]
+test_owner.py::test_csv_owner_periode_kosong_tetap_valid PASSED          [ 85%]
+test_owner.py::test_prioritas_tindak_lanjut_owner_tersedia PASSED        [ 85%]
+test_owner.py::test_prioritas_owner_sama_dengan_rekap PASSED             [ 86%]
+test_owner.py::test_nama_berkas_csv_deskriptif PASSED                    [ 87%]
+test_transaksi.py::test_create_sewa_menyimpan_pembuat PASSED             [ 88%]
+test_transaksi.py::test_create_pembayaran_menyimpan_pembuat PASSED       [ 89%]
+test_transaksi.py::test_cancel_pembayaran_tidak_menghapus_baris PASSED   [ 90%]
+test_transaksi.py::test_cancel_pembayaran_wajib_alasan PASSED            [ 91%]
+test_transaksi.py::test_cancel_pembayaran_dua_kali_ditolak PASSED        [ 92%]
+test_transaksi.py::test_cancel_sewa_membebaskan_kamar PASSED             [ 92%]
+test_transaksi.py::test_cancel_sewa_wajib_alasan PASSED                  [ 93%]
+test_transaksi.py::test_cancel_sewa_ditolak_bila_ada_pembayaran_aktif PASSED [ 94%]
+test_transaksi.py::test_pembayaran_dibatalkan_tidak_dihitung_pendapatan PASSED [ 95%]
+test_transaksi.py::test_sewa_dibatalkan_tidak_membuat_tagihan_palsu PASSED [ 96%]
+test_transaksi.py::test_jejak_pembatalan_muncul_di_riwayat PASSED        [ 97%]
+test_transaksi.py::test_penghuni_tertaut_akun_tidak_bisa_dihapus PASSED  [ 98%]
+test_transaksi.py::test_bayar_ulang_periode_sama_setelah_dibatalkan PASSED [ 99%]
+test_transaksi.py::test_indeks_unik_parsial_hanya_untuk_pembayaran_aktif PASSED [100%]
 
-======================== 89 passed in 99.75s (0:01:39) ========================
+======================= 114 passed in 123.34s (0:02:03) =======================
 ```
 
 > **Catatan:** jumlah tes dapat berubah sedikit antar mesin bila `pytest`
@@ -226,6 +257,11 @@ tests/test_transaksi.py::test_penghuni_tertaut_akun_tidak_bisa_dihapus PASSED [1
 - **Peringatan Streamlit:** pesan `missing ScriptRunContext` muncul saat tes
   karena `st.session_state` dipakai di luar proses `streamlit run`. Ini normal
   dan tidak memengaruhi hasil.
+- **Penamaan berkas di root:** seluruh berkas tes (`test_*.py`) dan `conftest.py`
+  diletakkan di **folder root** mengikuti pola repositori acuan dosen
+  (`uasp-main`), menggantikan folder `tests/` lama. Rincian: `test_data_awal.py`,
+  `test_hak_akses.py`, `test_keamanan.py`, `test_laporan.py`, `test_owner.py`,
+  `test_transaksi.py`.
 
 ---
 
@@ -281,7 +317,7 @@ ke berkas yang sama, yang menyebabkan `OperationalError: database is locked`.
 | Aspek | Hasil |
 |---|---|
 | Black-box manual | **23 / 23 lulus** |
-| Pengujian otomatis | **89 / 89 lulus** (`89 passed in 99.75s`) |
+| Pengujian otomatis | **114 / 114 lulus** (`114 passed in 123.34s`) |
 | Cacat ditemukan & diperbaiki | **8** (termasuk 1 celah eskalasi hak akses) |
 | Aplikasi dari database kosong | Berhasil membangun skema + data simulasi tanpa intervensi manual |
 | URL live | <https://kospace.streamlit.app/> berjalan normal |

@@ -164,7 +164,7 @@ menyentuh `id_sewa` milik orang lain.
 
 ## 4. Skenario Uji Penolakan Sisi Server
 
-Kedua skenario di bawah dijalankan otomatis oleh `tests/test_hak_akses.py`.
+Kedua skenario di bawah dijalankan otomatis oleh `test_hak_akses.py` (root repositori).
 
 ### Skenario A — Owner mencoba menambah kamar
 
@@ -404,7 +404,8 @@ rekap_bisnis(bulan, tahun)  ──┬──> kartu KPI
 
 Karena `rekap_csv_rows(rekap)` hanya **memformat ulang** objek yang sama (tidak
 menghitung ulang apa pun), angka di layar dan di CSV tidak mungkin berbeda.
-Hal ini diuji otomatis di `tests/test_laporan.py::test_csv_dibangun_dari_rekap_yang_sama`.
+Hal ini diuji otomatis di `test_laporan.py::test_csv_dibangun_dari_rekap_yang_sama`
+dan `test_owner.py::test_csv_owner_identik_dengan_kartu_kpi`.
 
 ---
 
