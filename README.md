@@ -1,6 +1,7 @@
 # 🏡 KOSPACE — Sistem Administrasi Pengelolaan Kos
 
 > **Aplikasi live:** **https://kospace.streamlit.app/**
+> **Repositori:** **https://github.com/permatarayya22-stack/rayya.git**
 
 Aplikasi administrasi kos berbasis web dengan **tiga peran terpisah** (**Owner**, **Admin**, **Penghuni**), jejak audit pembatalan transaksi, dan **Dashboard Keputusan Bisnis** yang angkanya dijamin **100% konsisten** dengan ekspor CSV. Dibangun dengan **Python + Streamlit + SQLite**, diuji otomatis dengan **pytest**.
 
